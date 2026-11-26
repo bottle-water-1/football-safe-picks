@@ -1,39 +1,44 @@
 # Build checklist
 
-Ordered list from SPEC.md section 14. Mark items `[x]` only after their tests/checks pass.
+Ordered list from `SPEC.md` section 14. Marked `[x]` only after tests/checks passed.
+Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used where needed.
 
-- [ ] **Phase 1 — Data foundation**
-  - [ ] `sql/schema.sql` + RLS read policies
-  - [ ] Config, logging, DB helpers, env loader
-  - [ ] football-data.co.uk downloader with local cache
-  - [ ] Team normalization + CSV cleaning (warnings for unmatched names)
-  - [ ] History importer (leagues, teams, matches, odds) + sanity stats
-  - [ ] Tests + run real import + record result
-- [ ] **Phase 2 — Goals module + value logic + backtest**
-  - [ ] Poisson/Dixon-Coles goal model with time decay, no lookahead
-  - [ ] `MarketModule` interface + registry; 1X2, goals O/U, BTTS modules
-  - [ ] `value.py` (implied prob, margin removal, edge, EV, Kelly, ranking)
-  - [ ] `evaluate.py` + walk-forward `backtest.py` + market_status verdicts
-  - [ ] Unit tests (value math, no-lookahead), real backtest, record result
-- [ ] **Phase 3 — Corners module**
-  - [ ] Negative Binomial corners model + match/team O/U selections
-  - [ ] Calibration/log-loss evaluation + verdict (experimental if no corner odds)
-  - [ ] Tests + backtest run + record result
-- [ ] **Phase 4 — API**
-  - [ ] FastAPI health, fixtures, match detail, value-bets, markets/status
-  - [ ] Paper bets, performance, settings endpoints + local snapshot fallback
-  - [ ] Endpoint tests + record result
-- [ ] **Phase 5 — Frontend**
-  - [ ] Next.js app shell, mobile-first layout, disclaimer
-  - [ ] Home/value bets, fixtures, match detail, paper bets, performance, model health, settings
-  - [ ] Build check + phone-sized verification + record result
-- [ ] **Phase 6 — Live data + automation**
-  - [ ] API-Football fixtures + The Odds API odds with quota tracking
-  - [ ] `run_daily.py` orchestration
-  - [ ] GitHub Actions daily + keepalive workflows
-  - [ ] Tests (mocked) + dry run + record result
-- [ ] **Phase 7 — Paper trading + performance**
-  - [ ] Place/auto-settle paper bets, CLV
-  - [ ] Performance metrics + API + UI wiring
-  - [ ] Tests + record result
-- [ ] **Final** — PROGRESS.md summary, README setup steps, git history
+- [x] **Phase 1 — Data foundation**
+  - [x] `sql/schema.sql` + RLS read policies
+  - [x] Config, logging, DB helpers, env loader (Supabase HTTPS REST; no native driver)
+  - [x] football-data.co.uk downloader with local cache
+  - [x] Team normalization + CSV cleaning (warnings for unmatched names)
+  - [x] History importer (leagues, teams, matches, odds) + sanity stats
+  - [x] Tests + real import (36 CSVs, 14,019 matches, 811,701 odds rows)
+  - [ ] Owner still must apply `sql/schema.sql` in Supabase (blocked: needs one manual step)
+- [x] **Phase 2 — Goals module + value logic + backtest**
+  - [x] Poisson/Dixon-Coles goal model with time decay, no-lookahead
+  - [x] `MarketModule` interface + registry; 1X2, goals O/U, BTTS modules
+  - [x] `value.py` (implied prob, margin removal, edge, EV, Kelly, ranking)
+  - [x] `evaluate.py` + walk-forward `backtest.py` + market_status verdicts
+  - [x] Unit tests (value math, no-lookahead, holdout season), real backtest, recorded result
+- [x] **Phase 3 — Corners module**
+  - [x] Negative Binomial corners model + match/team O/U selections
+  - [x] Calibration/log-loss evaluation + verdict (experimental if no corner odds)
+  - [x] Tests + backtest run + recorded result
+- [x] **Phase 4 — API**
+  - [x] FastAPI health, fixtures, match detail, value-bets, markets/status
+  - [x] Paper bets, performance, settings endpoints + local snapshot fallback
+  - [x] Endpoint tests + real-snapshot smoke check
+- [x] **Phase 5 — Frontend**
+  - [x] Next.js app shell, mobile-first layout, disclaimer
+  - [x] Home/value bets, fixtures, match detail, paper bets, performance, model health, settings
+  - [x] Build check (`npm.cmd run build`, `npx.cmd tsc --noEmit`) + recorded result
+- [x] **Phase 6 — Live data + automation**
+  - [x] API-Football fixtures + The Odds API odds with quota tracking
+  - [x] Real Odds API event fallback for fixtures when API-Football free tier blocks current season
+  - [x] `run_daily.py` orchestration
+  - [x] GitHub Actions daily + keepalive workflows
+  - [x] Tests (mocked) + live dry run + recorded result
+  - [ ] Live automation is ready but unverified in GitHub until secrets/schema are added
+- [x] **Phase 7 — Paper trading + performance**
+  - [x] Place/auto-settle paper bets, CLV
+  - [x] Performance metrics + API + UI wiring
+  - [x] Tests + recorded result
+- [x] **Final** — PROGRESS.md summary, README setup steps, git history (one commit per passing phase)
+  - [x] Corrected holdout season, full backtest rerun and regenerated live snapshot

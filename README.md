@@ -31,6 +31,8 @@ Rejected markets are a valid result, not a failed build. Current verdicts are wr
 - Live fixtures/results: API-Football free tier (100 requests/day).
 - Odds: The Odds API free tier (small monthly quota). Only configured sports/markets are requested;
   request counts and remaining quota are logged in `data/processed/*_quota.json`.
+  If a free key rejects BTTS/corners markets, the job retries once with `h2h,totals`. Real Odds API
+  events are also used as fixtures when API-Football's free plan blocks the current season.
 
 No paid services are used.
 
@@ -66,7 +68,7 @@ Direct Postgres connections are not required; the Python code uses Supabase's fr
 ```bash
 python -m engine.data.fetch_history
 python -m engine.data.import_history --no-download   # prints row counts and missing values
-python -m engine.backtest                            # writes market_status.json
+python -m engine.backtest                            # monthly walk-forward; writes market_status.json
 python -m engine.run_daily --dry-run                 # no live API calls; labelled historical demo
 python -m engine.run_daily                           # live fixtures/odds when keys are present
 python -m uvicorn api.main:app --reload --port 8000
@@ -109,5 +111,7 @@ no test spends quota.
 - BTTS and corners often have no bookmaker odds in the free CSVs. They are reported as
   `experimental` with calibration/log loss only — no invented ROI.
 - No-lookahead is enforced with strict `kickoff < as_of` filters and at least 8 past matches per team.
-- The final season is held out from tuning and reported separately.
+- The final season is held out from tuning and reported separately. Set `HOLDOUT_SEASONS=2024` to
+  hold out the `2024-25` season; matching uses the season start year. Walk-forward refits monthly by
+  default (`BACKTEST_FREQUENCY=M`).
 - This is paper trading. Nothing here is financial advice or a guarantee of any outcome.

@@ -140,6 +140,7 @@ def fetch_live_fixtures(
     ahead = cfg.live_days_ahead if days_ahead is None else days_ahead
     today = datetime.now(timezone.utc).date()
     params_base = {
+        "season": cfg.api_football_season or str(datetime.now(timezone.utc).year),
         "from": (today - timedelta(days=back)).isoformat(),
         "to": (today + timedelta(days=ahead)).isoformat(),
         "timezone": "UTC",

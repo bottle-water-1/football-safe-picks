@@ -36,6 +36,12 @@ def _period_start(series: pd.Series, frequency: str) -> pd.Series:
     return naive.dt.to_period(alias).dt.start_time.dt.tz_localize("UTC")
 
 
+def _season_start_year(series: pd.Series) -> pd.Series:
+    """Extract the start year from labels like ``2024`` or ``2024-25``."""
+    years = series.astype(str).str.extract(r"^(\d{4})", expand=False)
+    return pd.to_numeric(years, errors="coerce")
+
+
 def _quotes_for(odds: pd.DataFrame, match_ids: Iterable[Any]) -> list[OddsQuote]:
     if odds.empty:
         return []
@@ -244,10 +250,12 @@ def walk_forward(
     frame["kickoff"] = pd.to_datetime(frame["kickoff"], utc=True, errors="coerce")
     frame = frame.dropna(subset=["kickoff", "home_team", "away_team"]).copy()
     finished = frame[frame["home_goals"].notna() & frame["away_goals"].notna()].copy()
-    holdout_seasons = set(cfg.holdout_seasons)
-    is_holdout = frame["season"].astype(str).isin(holdout_seasons)
+    holdout_years = {
+        int(str(value)[:4]) for value in cfg.holdout_seasons if str(value)[:4].isdigit()
+    }
+    is_holdout = _season_start_year(frame["season"]).isin(holdout_years)
     validation = frame[~is_holdout].copy()
-    holdout = finished[finished["season"].astype(str).isin(holdout_seasons)].copy()
+    holdout = finished[is_holdout.reindex(finished.index, fill_value=False)].copy()
 
     records: dict[str, list[EvaluationRecord]] = defaultdict(list)
     calibration: dict[str, list[EvaluationRecord]] = defaultdict(list)

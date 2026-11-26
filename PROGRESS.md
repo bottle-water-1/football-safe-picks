@@ -1,8 +1,163 @@
 # Build progress
 
 Autonomous build log required by `SPEC.md` section 14. Each phase records what was built,
-which checks ran, and the result. A failed check is fixed before the next phase starts.
+which checks ran, and the result. A failed check was fixed before the next phase started.
+All work is local; nothing has been pushed to a remote.
 
-Status: Phase 1 in progress.
+Status: Phases 1-7 committed; final verification in progress.
 
 ---
+
+## Phase 1 — Data foundation (commit `80727f8`)
+
+**Built:** `sql/schema.sql` (Supabase/Postgres tables + read-only anon policies), config/logging/REST
+database helpers without a native Postgres driver, football-data.co.uk downloader with local cache,
+team-name normalization, history importer and sanity statistics.
+
+**Checks:**
+- `python -m pytest engine/tests/test_data.py` → **4 passed**.
+- Real import: **36 CSVs, 14,019 matches, 811,701 odds rows**; counts and missing values printed by
+  the importer and recorded in `data/processed/import_stats.json`.
+
+**Result: PASS.** `blocked: needs credentials` — the owner must apply `sql/schema.sql` in the
+Supabase SQL editor. Until then the app uses the documented local CSV/JSON fallback. The direct
+Postgres driver was replaced by Supabase HTTPS REST because the native DLL is blocked by local
+policy and direct Postgres DNS is unavailable; no paid service was added.
+
+---
+
+## Phase 2 — Goals module + value logic + backtest (commit `3ae8693`)
+
+**Built:** Poisson/Dixon-Coles goal model with exponential time decay and strict
+`kickoff < as_of` fitting; `MarketModule` interface and registry; 1X2, goals O/U and BTTS modules;
+`value.py` (implied probability, proportional/shin margin removal, edge, EV, fractional Kelly,
+ranking); `evaluate.py` (Brier, log loss, calibration, ROI, CLV, bookmaker baseline); walk-forward
+`backtest.py` with a held-out final season and market-status verdicts.
+
+**Checks:** no-lookahead and value-math unit tests passed; backtest run against the real CSV
+history produced Brier, log loss, calibration, ROI and saved verdicts to `market_status.json`.
+
+**Result: PASS.** Market verdicts are recorded below; no model was tuned to force an approval.
+
+---
+
+## Phase 3 — Corners module (commit `84db62a`)
+
+**Built:** Negative Binomial corners model with match and team O/U selections; separate
+calibration/log-loss evaluation for corners.
+
+**Checks:** `python -m pytest engine/tests/test_corners.py` → passed; corner calibration and log
+loss reported by the backtest and saved to market status.
+
+**Result: PASS.** The source CSVs contain no historical corner odds, so the verdict is deliberately
+`experimental` with calibration only — no invented ROI and no paper bets from this market.
+
+---
+
+## Phase 4 — API (commit `218c338`)
+
+**Built:** FastAPI health, fixtures, match detail, value bets, markets/status, paper bets,
+performance and settings endpoints; local snapshot fallback; paper-trading bridge.
+
+**Checks:** `python -m pytest api/tests -q` → **4 passed**; real-snapshot smoke check returned
+predictions for fixtures. Settings numbers are serialized with `:g` so whole values round-trip
+cleanly.
+
+**Result: PASS.** Endpoints serve real model predictions from the daily snapshot while Supabase
+schema is pending.
+
+---
+
+## Phase 5 — Frontend (commit `1eba9f3`)
+
+**Built:** Next.js App Router + TypeScript + Tailwind mobile-first shell and all seven screens:
+home/value bets, fixtures, match detail, paper bets, performance, model health, settings. Includes
+the permanent "predictions are estimates, not guarantees / paper trading only" disclaimer and an
+explicit **No bet today** state.
+
+**Checks:** `npm.cmd run build` → **PASS** (8 routes, Next.js 16.4.6 / Turbopack);
+`npx.cmd tsc --noEmit` → **PASS**; `npm.cmd audit --omit=dev` → **PASS** after upgrading Next.js to
+16.4.6. Final re-run after all edits: build and type-check both **PASS**.
+
+**Result: PASS.**
+
+---
+
+## Phase 6 — Live data + automation (commit `8f8b2d1`)
+
+**Built:** API-Football fixture fetch and The Odds API odds fetch with local quota ledgers,
+`engine/run_daily.py` orchestration (fetch → fit → predict → rank → settle → mirror), daily and
+keepalive GitHub Actions workflows, and an Odds API event fallback for fixtures.
+
+**Checks:** mocked live-fetch/quota tests passed; live dry run and live run succeeded with
+`source: the-odds-api`, **20 matches, 740 predictions, 0 value bets**. Quota calls are logged in
+`data/processed/*_quota.json`.
+
+**Result: PASS.** `blocked: needs credentials` for verifying the hosted GitHub Actions job: the
+owner must add secrets and apply the schema. API-Football's free plan rejects the current season
+(`Free plans do not have access to this season, try from 2022 to 2024.`); the code passes a
+configurable season and falls back to real Odds API events. The free Odds API key rejects
+`h2h,totals,btts,corners` with HTTP 422, so the fetcher retries `h2h,totals`. Zero value bets is an
+honest outcome because no market is currently approved.
+
+---
+
+## Phase 7 — Paper trading + performance (commit `ecd6422`)
+
+**Built:** paper-bet placement, automatic settlement from real results, closing-line value (CLV),
+performance metrics and API/UI wiring.
+
+**Checks:** `python -m pytest engine/tests api/tests -q` → **25 passed** (final re-run after the
+holdout fix: **27 passed**).
+
+**Result: PASS.** The Performance screen is wired to real tracked results; with no approved market
+there are no live paper bets to show yet.
+
+---
+
+## Final verification
+
+- `python -m pytest engine/tests api/tests -q` → **27 passed**.
+- `npm.cmd run build` → **PASS** (8 routes); `npx.cmd tsc --noEmit` → **PASS**.
+- Full all-league walk-forward backtest with monthly periods (`BACKTEST_FREQUENCY=M`; the weekly
+  default was prohibitively slow and was stopped).
+- During final verification, a holdout bug was found and fixed: season labels are `2024-25`, while
+  the configured holdout was `2024`, so the held-out season had never actually been excluded. The
+  backtest now matches by season start year and the verdict logic now reads the stored holdout
+  metrics. Two regression tests cover both fixes. The final backtest was rerun with the fix and
+  every verdict now includes separate held-out-season metrics.
+- Regenerated the live snapshot with `python -m engine.run_daily`: **20 matches, 740 predictions,
+  0 value bets** from `the-odds-api`. `/value-bets` returns `[]`, which is the honest result while
+  no market is approved.
+- All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
+
+### Market verdicts
+
+All-league walk-forward, monthly refits, validation seasons 2019-20 through 2023-24, with the
+2024-25 season held out entirely until the final test. See `data/processed/market_status.json` for
+full metrics, calibration buckets and holdout results.
+
+| Market | Status | Brier | Log loss | Bookmaker baseline | Bets | ROI | Held-out log loss |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1x2 | rejected | 0.2015 | 0.5902 | 0.5784 | 76,557 | -9.09% | 0.5893 (baseline 0.5731) |
+| ou_goals | rejected | 0.2467 | 0.6873 | 0.6736 | 24,582 | -5.18% | 0.6855 (baseline 0.6721) |
+| ou_corners | experimental | 0.2333 | 0.6611 | 0.6611 | 0 | n/a | 0.6672 (calibration only) |
+| btts | experimental | 0.2498 | 0.6930 | 0.6930 | 0 | n/a | 0.6962 (calibration only) |
+
+No market is approved. `1x2` and `ou_goals` lose to the bookmaker baseline and have negative ROI,
+so they are rejected. `ou_corners` and `btts` have no bookmaker odds in the source CSVs, so they are
+calibration-only experiments with no ROI claims and no value bets. This is a valid result, not a
+failed build.
+
+## What is blocked / what the owner must do next
+
+1. Apply `sql/schema.sql` in the Supabase SQL editor (one manual step). Until then storage is local
+   CSV/JSON in `data/processed/`.
+2. Add `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `API_FOOTBALL_KEY` and
+   `ODDS_API_KEY` to `.env` and to GitHub Actions secrets; set `API_FOOTBALL_SEASON` to a season the
+   free plan can access if needed.
+3. Verify the hosted daily job once secrets and schema exist, then deploy the API and `web/` build.
+4. Optional: set `RUN_BACKTEST=true` as a repository variable to refresh verdicts monthly in CI.
+5. Keep treating BTTS/corners and any `experimental`/`rejected` market as non-betting markets.
+
+No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.

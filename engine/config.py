@@ -97,7 +97,7 @@ class Config:
     model_version: str = os.getenv("MODEL_VERSION", "poisson-dc-v1")
 
     # Backtesting.
-    backtest_frequency: str = os.getenv("BACKTEST_FREQUENCY", "W-MON")
+    backtest_frequency: str = os.getenv("BACKTEST_FREQUENCY", "M")
     holdout_seasons: tuple[str, ...] = tuple(_env_list("HOLDOUT_SEASONS", "2024"))
     margin_removal: str = os.getenv("MARGIN_REMOVAL", "proportional")  # or "shin"
 
@@ -113,6 +113,7 @@ class Config:
             "E0:39,E1:40,SP1:135,D1:78,I1:90,F1:61",
         )
     )
+    api_football_season: str = os.getenv("API_FOOTBALL_SEASON", "")
     live_days_ahead: int = _env_int("LIVE_DAYS_AHEAD", 7)
     live_days_back: int = _env_int("LIVE_DAYS_BACK", 2)
 

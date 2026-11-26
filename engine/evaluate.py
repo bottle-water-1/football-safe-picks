@@ -162,7 +162,11 @@ def decide_status(metrics: Mapping[str, object], minimum_bets: int = 30) -> str:
         return "experimental"
     if metrics.get("roi") is not None and float(metrics["roi"]) < 0:
         return "rejected"
-    holdout = (metrics.get("detail") or {}).get("holdout") if isinstance(metrics.get("detail"), Mapping) else None
+    # The held-out season is stored alongside validation metrics; older rows
+    # may also keep it nested under `detail`.
+    holdout = metrics.get("holdout")
+    if holdout is None and isinstance(metrics.get("detail"), Mapping):
+        holdout = metrics["detail"].get("holdout")
     if isinstance(holdout, Mapping) and holdout.get("log_loss") is not None:
         if float(holdout["log_loss"]) > float(baseline_ll) * 1.15 + 1e-6:
             return "experimental"
