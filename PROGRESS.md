@@ -136,13 +136,13 @@ there are no live paper bets to show yet.
   odds or change market verdicts.
 - Added UEFA Champions League (`soccer_uefa_champs_league`, league code `UCL`) to the configured
   sports and taught the Supabase mirror to create previously unseen leagues/teams automatically,
-  with a regression test. A subsequent live run hit an Odds API TLS timeout; the app correctly fell
-  back to a labelled historical demo, and the prior real snapshot was restored from Supabase
-  (`source: the-odds-api-cache`, 71 matches, 3,034 predictions). UCL fixtures will appear on the next
-  successful live fetch.
+  with a regression test. A transient Odds API TLS timeout caused one run to fall back to a labelled
+  historical demo; the prior real snapshot was restored from Supabase, then a successful live run
+  produced **116 matches across six competitions, including 18 UCL fixtures, with 2,553
+  predictions and 0 value bets**.
 - Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the live
-  snapshots. Current row counts: **6 leagues, 178 teams, 14,096 matches, 815,698 odds rows,
-  3,737 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
+  snapshots. Current row counts: **7 leagues, 210 teams, 14,141 matches, 816,107 odds rows,
+  6,290 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
   tests; full suite re-run → **30 passed**.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
