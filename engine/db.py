@@ -7,6 +7,7 @@ The service key is used only by backend/job code; it is never logged.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
@@ -133,6 +134,8 @@ class RestDB:
         upsert: bool = False,
         on_conflict: str | None = None,
         returning: bool = False,
+        batch_size: int = 1000,
+        retries: int = 3,
     ) -> list[dict[str, Any]]:
         rows = list(rows)
         if not rows:
@@ -143,12 +146,29 @@ class RestDB:
         else:
             prefer += ",return=minimal" if prefer else "return=minimal"
         params = {"on_conflict": on_conflict} if on_conflict else None
-        response = self.request(
-            "POST", f"/{table}", params=params, payload=rows, prefer=prefer
-        )
-        if response.status_code >= 400:
-            raise _error(response)
-        return response.json() if returning and response.text.strip() else []
+        returned: list[dict[str, Any]] = []
+        # A single history import has ~800k odds rows; PostgREST needs chunks.
+        for start in range(0, len(rows), batch_size):
+            batch = rows[start : start + batch_size]
+            for attempt in range(retries + 1):
+                try:
+                    response = self.request(
+                        "POST", f"/{table}", params=params, payload=batch, prefer=prefer
+                    )
+                    break
+                except httpx.TransportError as exc:
+                    if attempt == retries:
+                        raise
+                    log.warning(
+                        "Supabase batch %s-%s dropped connection (%s); retrying",
+                        start, start + len(batch), type(exc).__name__,
+                    )
+                    time.sleep(0.5 * (attempt + 1))
+            if response.status_code >= 400:
+                raise _error(response)
+            if returning and response.text.strip():
+                returned.extend(response.json())
+        return returned
 
     def update(
         self, table: str, filters: Mapping[str, Any], values: Mapping[str, Any]

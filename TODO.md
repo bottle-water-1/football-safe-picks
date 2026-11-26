@@ -10,7 +10,8 @@ Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used wh
   - [x] Team normalization + CSV cleaning (warnings for unmatched names)
   - [x] History importer (leagues, teams, matches, odds) + sanity stats
   - [x] Tests + real import (36 CSVs, 14,019 matches, 811,701 odds rows)
-  - [ ] Owner still must apply `sql/schema.sql` in Supabase (blocked: needs one manual step)
+  - [x] `sql/schema.sql` applied and full history imported into Supabase (verified over REST)
+  - [ ] Owner must apply the schema once on any fresh Supabase project
 - [x] **Phase 2 — Goals module + value logic + backtest**
   - [x] Poisson/Dixon-Coles goal model with time decay, no-lookahead
   - [x] `MarketModule` interface + registry; 1X2, goals O/U, BTTS modules

@@ -19,10 +19,12 @@ team-name normalization, history importer and sanity statistics.
 - Real import: **36 CSVs, 14,019 matches, 811,701 odds rows**; counts and missing values printed by
   the importer and recorded in `data/processed/import_stats.json`.
 
-**Result: PASS.** `blocked: needs credentials` — the owner must apply `sql/schema.sql` in the
-Supabase SQL editor. Until then the app uses the documented local CSV/JSON fallback. The direct
-Postgres driver was replaced by Supabase HTTPS REST because the native DLL is blocked by local
-policy and direct Postgres DNS is unavailable; no paid service was added.
+**Result: PASS.** `sql/schema.sql` was applied during final verification through the direct
+Postgres connection (which became available again), and all nine tables were verified over REST
+with anon read-only access. The full local history was then imported into Supabase: **6 leagues,
+178 teams, 14,019 matches and 811,701 odds rows**. PostgREST inserts are batched and retry-safe so
+large imports survive dropped connections. The HTTPS REST path remains the primary runtime access
+path; the local CSV/JSON fallback still works for fresh installs without credentials.
 
 ---
 
@@ -63,8 +65,8 @@ performance and settings endpoints; local snapshot fallback; paper-trading bridg
 predictions for fixtures. Settings numbers are serialized with `:g` so whole values round-trip
 cleanly.
 
-**Result: PASS.** Endpoints serve real model predictions from the daily snapshot while Supabase
-schema is pending.
+**Result: PASS.** Endpoints serve real model predictions; after the schema was applied the daily
+snapshot is also mirrored into Supabase (predictions, odds and market verdicts).
 
 ---
 
@@ -94,7 +96,7 @@ keepalive GitHub Actions workflows, and an Odds API event fallback for fixtures.
 `data/processed/*_quota.json`.
 
 **Result: PASS.** `blocked: needs credentials` for verifying the hosted GitHub Actions job: the
-owner must add secrets and apply the schema. API-Football's free plan rejects the current season
+owner must add secrets in GitHub (the Supabase schema is already applied). API-Football's free plan rejects the current season
 (`Free plans do not have access to this season, try from 2022 to 2024.`); the code passes a
 configurable season and falls back to real Odds API events. The free Odds API key rejects
 `h2h,totals,btts,corners` with HTTP 422, so the fetcher retries `h2h,totals`. Zero value bets is an
@@ -129,6 +131,10 @@ there are no live paper bets to show yet.
 - Regenerated the live snapshot with `python -m engine.run_daily`: **20 matches, 740 predictions,
   0 value bets** from `the-odds-api`. `/value-bets` returns `[]`, which is the honest result while
   no market is approved.
+- Applied `sql/schema.sql` and imported all local history into Supabase. Final row counts:
+  **6 leagues, 178 teams, 14,039 matches, 812,974 odds rows, 740 predictions, 4 market verdicts**.
+  The daily job mirrored the live snapshot successfully. Added batched/retry-safe REST inserts with
+  two regression tests; full suite re-run → **29 passed**.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
 ### Market verdicts
@@ -151,12 +157,12 @@ failed build.
 
 ## What is blocked / what the owner must do next
 
-1. Apply `sql/schema.sql` in the Supabase SQL editor (one manual step). Until then storage is local
-   CSV/JSON in `data/processed/`.
+1. **Done:** `sql/schema.sql` was applied and the schema/data were verified over REST. On a fresh
+   Supabase project the owner still needs to paste the schema into the SQL editor once.
 2. Add `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `API_FOOTBALL_KEY` and
-   `ODDS_API_KEY` to `.env` and to GitHub Actions secrets; set `API_FOOTBALL_SEASON` to a season the
-   free plan can access if needed.
-3. Verify the hosted daily job once secrets and schema exist, then deploy the API and `web/` build.
+   `ODDS_API_KEY` to GitHub Actions secrets (they are already in the local `.env`). Set
+   `API_FOOTBALL_SEASON` to a season the free plan can access if needed.
+3. Verify the hosted daily job once GitHub secrets exist, then deploy the API and `web/` build.
 4. Optional: set `RUN_BACKTEST=true` as a repository variable to refresh verdicts monthly in CI.
 5. Keep treating BTTS/corners and any `experimental`/`rejected` market as non-betting markets.
 
