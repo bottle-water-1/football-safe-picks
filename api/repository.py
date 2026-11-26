@@ -1,0 +1,130 @@
+"""Read/write access to predictions, value bets and paper bets.
+
+Prefers Supabase; falls back to the JSON snapshot produced by ``run_daily.py``
+so the whole app is usable before the owner applies the SQL schema.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from engine.config import CONFIG, PROCESSED_DIR, Config
+from engine.db import db, is_available
+from engine.logging_config import get_logger
+
+log = get_logger(__name__)
+
+SNAPSHOT_PATH = PROCESSED_DIR / "snapshot.json"
+_LOCK = threading.Lock()
+
+
+def empty_snapshot() -> dict[str, Any]:
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": "empty",
+        "matches": [], "predictions": [], "odds": [], "value_bets": [],
+        "paper_bets": [], "market_status": {}, "settings": {},
+    }
+
+
+def _db_snapshot() -> dict[str, Any] | None:
+    if not is_available():
+        return None
+    try:
+        client = db()
+        matches = client.select("matches", order="kickoff.desc", limit=1000)
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "supabase",
+            "matches": matches,
+            "predictions": client.select("predictions", order="created_at.desc", limit=10000),
+            "odds": client.select("odds", limit=20000),
+            "value_bets": client.select("value_bets", order="created_at.desc", limit=1000),
+            "paper_bets": client.select("paper_bets", order="placed_at.desc", limit=1000),
+            "market_status": {r["market"]: r for r in client.select("market_status")},
+            "settings": {r["key"]: r["value"] for r in client.select("settings")},
+        }
+    except Exception as exc:
+        log.warning("Could not read Supabase snapshot: %s", type(exc).__name__)
+        return None
+
+
+def load_snapshot() -> dict[str, Any]:
+    if SNAPSHOT_PATH.exists():
+        try:
+            data = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception as exc:
+            log.warning("Snapshot file unreadable: %s", type(exc).__name__)
+    snapshot = _db_snapshot()
+    return snapshot or empty_snapshot()
+
+
+def save_snapshot(snapshot: Mapping[str, Any], path: Path | None = None) -> Path:
+    target = Path(path or SNAPSHOT_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _LOCK:
+        target.write_text(json.dumps(dict(snapshot), indent=2, default=str), encoding="utf-8")
+    return target
+
+
+def effective_config(snapshot: Mapping[str, Any] | None = None) -> Config:
+    data = dict(snapshot or load_snapshot()).get("settings") or {}
+    return CONFIG.with_overrides(data)
+
+
+def add_paper_bet(bet: Mapping[str, Any]) -> dict[str, Any]:
+    stored = dict(bet)
+    stored.setdefault("placed_at", datetime.now(timezone.utc).isoformat())
+    stored.setdefault("id", f"local-{int(datetime.now(timezone.utc).timestamp() * 1000)}")
+    if is_available():
+        try:
+            payload = {
+                key: value for key, value in stored.items()
+                if key in {"value_bet_id", "match_id", "market", "selection", "line", "odds", "stake", "result", "profit", "closing_odds"}
+            }
+            rows = db().insert("paper_bets", [payload], returning=True)
+            if rows:
+                return rows[0]
+        except Exception as exc:
+            log.warning("Supabase paper bet insert failed: %s", type(exc).__name__)
+    snapshot = load_snapshot()
+    snapshot.setdefault("paper_bets", []).insert(0, stored)
+    save_snapshot(snapshot)
+    return stored
+
+
+def update_paper_bet(bet_id: str | int, updates: Mapping[str, Any]) -> dict[str, Any] | None:
+    snapshot = load_snapshot()
+    found: dict[str, Any] | None = None
+    for bet in snapshot.get("paper_bets", []):
+        if str(bet.get("id")) == str(bet_id):
+            bet.update(updates)
+            found = bet
+            break
+    if found is None:
+        return None
+    if is_available() and str(bet_id).isdigit():
+        try:
+            db().update("paper_bets", {"id": int(bet_id)}, dict(updates))
+        except Exception as exc:
+            log.warning("Supabase paper bet update failed: %s", type(exc).__name__)
+    save_snapshot(snapshot)
+    return found
+
+
+def update_setting(key: str, value: str) -> dict[str, str]:
+    if is_available():
+        try:
+            db().insert("settings", [{"key": key, "value": str(value)}], upsert=True, on_conflict="key")
+        except Exception as exc:
+            log.warning("Supabase settings write failed: %s", type(exc).__name__)
+    snapshot = load_snapshot()
+    snapshot.setdefault("settings", {})[key] = str(value)
+    save_snapshot(snapshot)
+    return {"key": key, "value": str(value)}
