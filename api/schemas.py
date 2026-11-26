@@ -66,6 +66,33 @@ class ValueBetOut(Flexible):
     match: dict[str, Any] | None = None
 
 
+class HistoryPickOut(Flexible):
+    id: str | int | None = None
+    match_id: str | int
+    market: str
+    selection: str
+    line: float = 0.0
+    bookmaker: str = ""
+    odds: float
+    model_prob: float
+    market_prob: float
+    edge: float = 0.0
+    ev: float = 0.0
+    stake_pct: float = 0.0
+    won: bool
+    closing_odds: float | None = None
+    kickoff: str | None = None
+    league: str = ""
+    season: str = ""
+    home_team: str = ""
+    away_team: str = ""
+    home_goals: float | None = None
+    away_goals: float | None = None
+    score: str = ""
+    split: str = "validation"
+    simulated: bool = True
+
+
 class MarketStatusOut(Flexible):
     market: str
     status: str

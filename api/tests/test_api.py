@@ -50,8 +50,36 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "settings": {"min_edge": "0.03", "bankroll": "1000"},
     }
     monkeypatch.setattr(repository, "SNAPSHOT_PATH", tmp_path / "snapshot.json")
+    monkeypatch.setattr(repository, "HISTORY_PATH", tmp_path / "backtest_picks.json")
     monkeypatch.setattr(repository, "is_available", lambda *a, **k: False)
     (tmp_path / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    history = {
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "source": "walk-forward backtest (simulated)",
+        "note": "Hypothetical picks. Not placed bets.",
+        "count": 2,
+        "picks": [
+            {
+                "id": "p1", "match_id": "h1", "league": "E0", "season": "2023-24",
+                "kickoff": "2023-08-01T19:00:00+00:00", "home_team": "Alpha",
+                "away_team": "Beta", "home_goals": 2, "away_goals": 1, "score": "2-1",
+                "market": "1x2", "selection": "home", "line": 0.0, "bookmaker": "B365",
+                "odds": 2.2, "model_prob": 0.55, "market_prob": 0.45, "edge": 0.10,
+                "ev": 0.21, "stake_pct": 0.02, "won": True, "closing_odds": 2.1,
+                "split": "validation", "simulated": True,
+            },
+            {
+                "id": "p2", "match_id": "h2", "league": "SP1", "season": "2024-25",
+                "kickoff": "2024-08-01T19:00:00+00:00", "home_team": "Gamma",
+                "away_team": "Delta", "home_goals": 0, "away_goals": 0, "score": "0-0",
+                "market": "ou_goals", "selection": "over_2.5", "line": 2.5,
+                "bookmaker": "B365", "odds": 2.0, "model_prob": 0.60,
+                "market_prob": 0.50, "edge": 0.10, "ev": 0.20, "stake_pct": 0.01,
+                "won": False, "closing_odds": None, "split": "holdout", "simulated": True,
+            },
+        ],
+    }
+    (tmp_path / "backtest_picks.json").write_text(json.dumps(history), encoding="utf-8")
     return TestClient(app)
 
 
@@ -100,3 +128,16 @@ def test_settings_roundtrip(client: TestClient) -> None:
     settings = client.get("/settings").json()["settings"]
     assert settings["min_edge"] == "0.05"
     assert settings["bankroll"] == "2000"
+
+
+def test_history_picks_and_filters(client: TestClient) -> None:
+    picks = client.get("/history").json()
+    assert len(picks) == 2
+    assert picks[0]["kickoff"].startswith("2024-08-01")
+    assert all(pick["simulated"] is True for pick in picks)
+    assert len(client.get("/history?market=1x2").json()) == 1
+    assert len(client.get("/history?league=SP1").json()) == 1
+    assert len(client.get("/history?outcome=won").json()) == 1
+    assert len(client.get("/history?outcome=lost").json()) == 1
+    assert len(client.get("/history?split=holdout").json()) == 1
+    assert client.get("/history?date=2030-01-01").json() == []

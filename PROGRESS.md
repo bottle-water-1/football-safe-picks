@@ -120,8 +120,8 @@ there are no live paper bets to show yet.
 
 ## Final verification
 
-- `python -m pytest engine/tests api/tests -q` → **31 passed** after the live-competition changes.
-- `npm.cmd run build` → **PASS** (8 routes); `npx.cmd tsc --noEmit` → **PASS**.
+- `python -m pytest engine/tests api/tests -q` → **33 passed** after the History changes.
+- `npm.cmd run build` → **PASS** (9 routes, including `/history`); `npx.cmd tsc --noEmit` → **PASS**.
 - Full all-league walk-forward backtest with monthly periods (`BACKTEST_FREQUENCY=M`; the weekly
   default was prohibitively slow and was stopped).
 - During final verification, a holdout bug was found and fixed: season labels are `2024-25`, while
@@ -148,7 +148,14 @@ there are no live paper bets to show yet.
 - Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the live
   snapshots. Current row counts: **9 leagues, 265 teams, 14,177 matches, 816,227 odds rows,
   9,731 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
-  tests; full suite re-run → **31 passed**.
+  tests; full suite re-run → **33 passed**.
+- Added a **History** screen and `GET /history`. `engine.backtest` now writes a capped, recent sample
+  of individual walk-forward picks to `data/processed/backtest_picks.json`, split between validation
+  seasons and the held-out season. The regenerated file contains **2,000 picks** (1,000 validation +
+  1,000 held-out; 656 won, 1,344 lost; 1,439 `1x2` and 561 `ou_goals`), dated 2024-05-12 to
+  2025-05-25. Every row is labelled simulated, with price, model/market estimates, stake, result and
+  final score. These are replayed decisions, not placed paper bets; endpoint tests cover the filters
+  and honest empty fallback.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
 ### Market verdicts

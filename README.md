@@ -24,6 +24,11 @@ The date picker filters the matches already loaded in the current snapshot (norm
 days). It does **not** fetch older matches, refit models, or change market verdicts. With zero
 approved markets, every date shows zero bets — that is the honest result, not a broken filter.
 
+The **History** screen is different: it shows a capped sample (default 2,000) of individual
+walk-forward picks from past seasons, with the price, model estimate, outcome and score. Every row is
+labelled **simulated**; these are replayed decisions, not placed paper bets. Generate them with
+`python -m engine.backtest`.
+
 ## Markets are judged independently
 
 A market only produces value bets if its walk-forward backtest status is `approved`.
@@ -60,7 +65,8 @@ Fill in `.env` (never commit it):
 - `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `DATABASE_URL`
 - `API_FOOTBALL_KEY`, `ODDS_API_KEY`
 - Optional tuning: `MIN_EDGE`, `MIN_EV`, `KELLY_FRACTION`, `MAX_STAKE_PCT`, `BANKROLL`,
-  `ODDS_API_SPORTS`, `API_FOOTBALL_LEAGUES`, `LIVE_DAYS_AHEAD`, `LIVE_DAYS_BACK`
+  `ODDS_API_SPORTS`, `API_FOOTBALL_LEAGUES`, `LIVE_DAYS_AHEAD`, `LIVE_DAYS_BACK`,
+  `HISTORY_PICK_LIMIT`
 
 ### 2. Supabase schema (one manual owner step)
 
@@ -76,7 +82,7 @@ Direct Postgres connections are not required; the Python code uses Supabase's fr
 ```bash
 python -m engine.data.fetch_history
 python -m engine.data.import_history --no-download   # prints row counts and missing values
-python -m engine.backtest                            # monthly walk-forward; writes market_status.json
+python -m engine.backtest                            # monthly walk-forward; writes verdicts + simulated history picks
 python -m engine.run_daily --dry-run                 # no live API calls; labelled historical demo
 python -m engine.run_daily                           # live fixtures/odds when keys are present
 python -m uvicorn api.main:app --reload --port 8000

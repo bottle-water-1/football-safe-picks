@@ -19,6 +19,7 @@ from engine.logging_config import get_logger
 log = get_logger(__name__)
 
 SNAPSHOT_PATH = PROCESSED_DIR / "snapshot.json"
+HISTORY_PATH = PROCESSED_DIR / "backtest_picks.json"
 _LOCK = threading.Lock()
 
 
@@ -63,6 +64,27 @@ def load_snapshot() -> dict[str, Any]:
             log.warning("Snapshot file unreadable: %s", type(exc).__name__)
     snapshot = _db_snapshot()
     return snapshot or empty_snapshot()
+
+
+def empty_history() -> dict[str, Any]:
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": "empty",
+        "note": "No walk-forward picks have been generated yet.",
+        "count": 0,
+        "picks": [],
+    }
+
+
+def load_backtest_picks() -> dict[str, Any]:
+    if HISTORY_PATH.exists():
+        try:
+            data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("picks"), list):
+                return data
+        except Exception as exc:
+            log.warning("Backtest picks file unreadable: %s", type(exc).__name__)
+    return empty_history()
 
 
 def save_snapshot(snapshot: Mapping[str, Any], path: Path | None = None) -> Path:

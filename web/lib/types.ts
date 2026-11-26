@@ -68,6 +68,34 @@ export interface ValueBet {
   [key: string]: unknown;
 }
 
+export interface HistoryPick {
+  id?: Id | null;
+  match_id: Id;
+  league?: string;
+  season?: string;
+  kickoff?: string | null;
+  home_team?: string;
+  away_team?: string;
+  home_goals?: number | null;
+  away_goals?: number | null;
+  score?: string;
+  market: string;
+  selection: string;
+  line?: number | string | null;
+  bookmaker?: string;
+  odds: number;
+  model_prob: number;
+  market_prob: number;
+  edge?: number;
+  ev?: number;
+  stake_pct?: number;
+  won: boolean;
+  closing_odds?: number | null;
+  split?: string;
+  simulated?: boolean;
+  [key: string]: unknown;
+}
+
 export interface MarketStatus {
   market: string;
   status: string;

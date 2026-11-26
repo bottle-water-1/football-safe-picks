@@ -23,6 +23,12 @@ class EvaluationRecord:
     closing_odds: float | None = None
     stake_pct: float = 0.0
     bet: bool = False
+    line: float = 0.0
+    match_id: str = ""
+    bookmaker: str = ""
+    edge: float = 0.0
+    ev: float = 0.0
+    split: str = "validation"
 
 
 def brier_score(probabilities: Sequence[float], outcomes: Sequence[float]) -> float:

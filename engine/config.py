@@ -76,6 +76,7 @@ class Config:
         _env_list("HISTORY_SEASONS", "2019,2020,2021,2022,2023,2024")
     )
     min_team_matches: int = _env_int("MIN_TEAM_MATCHES", 8)
+    history_pick_limit: int = _env_int("HISTORY_PICK_LIMIT", 2000)
 
     # Models.
     decay_half_life_days: float = _env_float("DECAY_HALF_LIFE_DAYS", 365.0)

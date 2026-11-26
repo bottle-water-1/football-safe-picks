@@ -7,7 +7,9 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routes import fixtures, health, markets, paper_bets, performance, settings, value_bets
+from api.routes import (
+    fixtures, health, history, markets, paper_bets, performance, settings, value_bets,
+)
 
 app = FastAPI(
     title="Football Value Bet Finder API",
@@ -25,7 +27,7 @@ app.add_middleware(
 )
 
 for router in (
-    health.router, fixtures.router, value_bets.router, markets.router,
+    health.router, fixtures.router, value_bets.router, history.router, markets.router,
     paper_bets.router, performance.router, settings.router,
 ):
     app.include_router(router)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
@@ -118,9 +119,9 @@ def _build_records(
     odds: pd.DataFrame,
     predictions: Mapping[Any, Mapping[str, Mapping[str, float]]],
     bets: Sequence[ValueBet],
+    split: str = "validation",
 ) -> dict[str, list[EvaluationRecord]]:
     bet_keys = {(b.match_id, b.market, b.selection, float(b.line)): b for b in bets}
-    bet_stakes = {(b.match_id, b.market, b.selection, float(b.line)): b.suggested_stake_pct for b in bets}
     rows_by_key = {row.match_key: row for row in matches.itertuples(index=False)}
 
     closing: dict[tuple[Any, str, str, float], float] = {}
@@ -153,19 +154,25 @@ def _build_records(
                 continue
             key = (match_key, str(market), selection, float(line))
             key_close = (match_key, str(market), selection, float(line))
+            bet = bet_keys.get(key)
             result[str(market)].append(
                 EvaluationRecord(
                     market=str(market), selection=selection, model_prob=float(model_prob),
                     market_prob=fair[selection], odds=price, won=bool(won),
                     closing_odds=closing.get(key_close),
-                    stake_pct=float(bet_stakes.get(key, 0.0)), bet=key in bet_keys,
+                    stake_pct=float(bet.suggested_stake_pct) if bet else 0.0,
+                    bet=bet is not None,
+                    line=float(line), match_id=str(match_key), bookmaker=str(bookmaker),
+                    edge=float(bet.edge) if bet else 0.0, ev=float(bet.ev) if bet else 0.0,
+                    split=split,
                 )
             )
     return result
 
 
 def _fit_and_predict(
-    train: pd.DataFrame, fixtures: pd.DataFrame, odds: pd.DataFrame, config: Config
+    train: pd.DataFrame, fixtures: pd.DataFrame, odds: pd.DataFrame, config: Config,
+    split: str = "validation",
 ) -> tuple[dict[str, list[EvaluationRecord]], list[ValueBet], dict[str, list[EvaluationRecord]]]:
     if len(fixtures) == 0:
         return {}, [], {}
@@ -224,7 +231,7 @@ def _fit_and_predict(
     quotes = _quotes_for(odds, predictions.keys())
     statuses = {MODULE_TO_MARKET.get(name, name): "approved" for name in modules}
     bets = find_value_bets(predictions, quotes, statuses, config)
-    records = _build_records(fixtures, odds, predictions, bets)
+    records = _build_records(fixtures, odds, predictions, bets, split=split)
     return records, bets, calibration
 
 
@@ -259,6 +266,7 @@ def walk_forward(
 
     records: dict[str, list[EvaluationRecord]] = defaultdict(list)
     calibration: dict[str, list[EvaluationRecord]] = defaultdict(list)
+    pick_records: list[EvaluationRecord] = []
     if not validation.empty:
         validation["period"] = _period_start(validation["kickoff"], cfg.backtest_frequency)
         for period_start, group in validation.groupby("period", sort=True):
@@ -266,9 +274,12 @@ def walk_forward(
             fixtures = group[group["home_goals"].notna() & group["away_goals"].notna()]
             if train.empty or fixtures.empty:
                 continue
-            period_records, _, period_calibration = _fit_and_predict(train, fixtures, odds, cfg)
+            period_records, _, period_calibration = _fit_and_predict(
+                train, fixtures, odds, cfg, split="validation"
+            )
             for market, rows in period_records.items():
                 records[market].extend(rows)
+                pick_records.extend(rows)
             for market, rows in period_calibration.items():
                 calibration[market].extend(rows)
             log.info("Backtest period %s: %d fixtures", period_start.date(), len(fixtures))
@@ -287,7 +298,11 @@ def walk_forward(
     if not holdout.empty:
         cutoff = pd.Timestamp(holdout["kickoff"].min())
         train = validation[validation["kickoff"] < cutoff]
-        holdout_records, _, holdout_calibration = _fit_and_predict(train, holdout, odds, cfg)
+        holdout_records, _, holdout_calibration = _fit_and_predict(
+            train, holdout, odds, cfg, split="holdout"
+        )
+        for rows in holdout_records.values():
+            pick_records.extend(rows)
         for market, rows in {**holdout_records, **holdout_calibration}.items():
             holdout_metrics = market_metrics(rows, statuses.get(market, "experimental"))
             holdout_metrics.pop("calibration", None)
@@ -305,12 +320,112 @@ def walk_forward(
             market, values["status"], fmt(values.get("brier")), fmt(values.get("log_loss")),
             fmt(values.get("baseline_log_loss")), values.get("n_bets"), fmt(values.get("roi")),
         )
+    save_backtest_picks(pick_records, frame, cfg)
     save_market_status(metrics, cfg)
     return metrics
 
 
 def fmt(value: object) -> str:
     return f"{float(value):.4f}" if value is not None else "n/a"
+
+
+def save_backtest_picks(
+    records: Iterable[EvaluationRecord],
+    history: pd.DataFrame,
+    config: Config | None = None,
+) -> None:
+    """Write a capped, recent sample of hypothetical walk-forward picks.
+
+    These are not placed paper bets: every row is a simulation from a period
+    whose model was fitted strictly before that period's kickoffs. A sample is
+    kept from both the validation seasons and the held-out season so the UI can
+    show honest historical picks without inventing data.
+    """
+    cfg = config or CONFIG
+    meta = {str(row.match_key): row for row in history.itertuples(index=False)}
+
+    def text(value: object) -> str:
+        if value is None or (not isinstance(value, str) and pd.isna(value)):
+            return ""
+        return str(value)
+
+    def number(value: object) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        if not record.bet or record.won is None or record.match_id not in meta:
+            continue
+        match = meta[record.match_id]
+        kickoff = getattr(match, "kickoff", "")
+        if hasattr(kickoff, "isoformat"):
+            kickoff = kickoff.isoformat()
+        home_goals = number(getattr(match, "home_goals", None))
+        away_goals = number(getattr(match, "away_goals", None))
+        score = (
+            f"{int(home_goals)}-{int(away_goals)}"
+            if home_goals is not None and away_goals is not None else ""
+        )
+        rows.append({
+            "id": (
+                f"{record.split}|{record.match_id}|{record.market}|{record.selection}|"
+                f"{record.line:g}|{record.bookmaker}|{record.odds:g}"
+            ),
+            "match_id": record.match_id,
+            "league": text(getattr(match, "league_code", "")),
+            "season": text(getattr(match, "season", "")),
+            "kickoff": text(kickoff),
+            "home_team": text(getattr(match, "home_team", "")),
+            "away_team": text(getattr(match, "away_team", "")),
+            "home_goals": home_goals,
+            "away_goals": away_goals,
+            "score": score,
+            "market": record.market,
+            "selection": record.selection,
+            "line": record.line,
+            "bookmaker": record.bookmaker,
+            "odds": record.odds,
+            "model_prob": record.model_prob,
+            "market_prob": record.market_prob,
+            "edge": record.edge,
+            "ev": record.ev,
+            "stake_pct": record.stake_pct,
+            "won": bool(record.won),
+            "closing_odds": record.closing_odds,
+            "split": record.split,
+            "simulated": True,
+        })
+
+    def recent(split: str, limit: int) -> list[dict[str, Any]]:
+        subset = [row for row in rows if row["split"] == split]
+        subset.sort(key=lambda row: row["kickoff"], reverse=True)
+        return subset[:limit]
+
+    limit = max(1, int(cfg.history_pick_limit))
+    validation = recent("validation", limit)
+    holdout = recent("holdout", limit)
+    if validation and holdout:
+        half = limit // 2
+        picks = validation[:half] + holdout[:limit - half]
+    else:
+        picks = (validation or holdout)[:limit]
+    picks.sort(key=lambda row: row["kickoff"], reverse=True)
+
+    payload = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": "walk-forward backtest (simulated)",
+        "note": "Hypothetical picks from a no-lookahead replay. Not placed bets, not guarantees.",
+        "count": len(picks),
+        "picks": picks,
+    }
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    (PROCESSED_DIR / "backtest_picks.json").write_text(
+        json.dumps(payload, indent=2, default=str), encoding="utf-8"
+    )
+    log.info("Saved %d backtest picks locally", len(picks))
 
 
 def save_market_status(metrics: Mapping[str, Mapping[str, Any]], config: Config | None = None) -> None:

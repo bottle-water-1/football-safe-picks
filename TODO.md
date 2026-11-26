@@ -29,6 +29,7 @@ Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used wh
 - [x] **Phase 5 — Frontend**
   - [x] Next.js app shell, mobile-first layout, disclaimer
   - [x] Home/value bets, fixtures, match detail, paper bets, performance, model health, settings
+  - [x] History screen with labelled simulated walk-forward picks, odds and outcomes
   - [x] Build check (`npm.cmd run build`, `npx.cmd tsc --noEmit`) + recorded result
 - [x] **Phase 6 — Live data + automation**
   - [x] API-Football fixtures + The Odds API odds with quota tracking
