@@ -1,0 +1,98 @@
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+type QueryValue = string | number | boolean | null | undefined;
+
+function buildUrl(path: string, params?: Record<string, QueryValue>): string {
+  const suffix = path.startsWith("/") ? path : `/${path}`;
+  const url = new URL(`${API_BASE_URL}${suffix}`);
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (value === null || value === undefined || value === "") continue;
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url.toString();
+}
+
+async function parseBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+function readErrorDetail(body: unknown): string | null {
+  if (typeof body === "string" && body.trim()) return body.trim().slice(0, 200);
+  if (body && typeof body === "object") {
+    const record = body as Record<string, unknown>;
+    const detail = record.detail ?? record.message ?? record.error;
+    if (typeof detail === "string" && detail.trim()) return detail.trim().slice(0, 200);
+  }
+  return null;
+}
+
+async function request<T>(
+  method: "GET" | "POST" | "PUT",
+  path: string,
+  options: { params?: Record<string, QueryValue>; body?: unknown } = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path, options.params), {
+      method,
+      cache: "no-store",
+      headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new ApiError(
+      `Cannot reach the API at ${API_BASE_URL}. Check that the backend is running.`,
+      0,
+    );
+  }
+
+  const payload = await parseBody(response);
+  if (!response.ok) {
+    const detail = readErrorDetail(payload);
+    throw new ApiError(
+      `API request failed (${response.status})${detail ? `: ${detail}` : "."}`,
+      response.status,
+    );
+  }
+  return payload as T;
+}
+
+export function apiGet<T>(
+  path: string,
+  params?: Record<string, QueryValue>,
+): Promise<T> {
+  return request<T>("GET", path, { params });
+}
+
+export function apiPost<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("POST", path, { body });
+}
+
+export function apiPut<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("PUT", path, { body });
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Something went wrong while loading data.";
+}
