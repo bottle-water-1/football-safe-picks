@@ -11,7 +11,7 @@ def market_status() -> list[MarketStatusOut]:
     snapshot = load_snapshot()
     rows = []
     for market, value in (snapshot.get("market_status") or {}).items():
-        payload = dict(value) if isinstance(value, dict) else {}
+        payload = dict(value) if isinstance(value, dict) else {"status": str(value)}
         payload.setdefault("market", market)
         payload.setdefault("status", "experimental")
         rows.append(MarketStatusOut(**payload))

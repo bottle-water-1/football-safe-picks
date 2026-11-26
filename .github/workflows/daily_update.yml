@@ -1,0 +1,58 @@
+name: daily-update
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+    - cron: "47 18 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: football-daily
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: ${{ runner.os }}-football-raw-v1
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Refresh historical CSVs (cached)
+        run: python -m engine.data.fetch_history
+
+      - name: Import history and sanity stats
+        run: python -m engine.data.import_history --no-download
+
+      - name: Weekly honest backtest (optional)
+        if: vars.RUN_BACKTEST == 'true'
+        run: python -m engine.backtest
+
+      - name: Fetch fixtures, odds, predictions, value bets, settlement
+        run: python -m engine.run_daily
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+
+      - name: Upload snapshot artifact for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: football-snapshot
+          path: data/processed/snapshot.json
+          if-no-files-found: warn
