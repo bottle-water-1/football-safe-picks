@@ -92,7 +92,8 @@ explicit **No bet today** state.
 keepalive GitHub Actions workflows, and an Odds API event fallback for fixtures.
 
 **Checks:** mocked live-fetch/quota tests passed; live dry run and live run succeeded with
-`source: the-odds-api`, **20 matches, 740 predictions, 0 value bets**. Quota calls are logged in
+`source: the-odds-api`, initially **20 matches / 740 predictions** for the EPL, then expanded to
+the top five leagues: **98 matches / 2,294 predictions, 0 value bets**. Quota calls are logged in
 `data/processed/*_quota.json`.
 
 **Result: PASS.** `blocked: needs credentials` for verifying the hosted GitHub Actions job: the
@@ -128,13 +129,15 @@ there are no live paper bets to show yet.
   backtest now matches by season start year and the verdict logic now reads the stored holdout
   metrics. Two regression tests cover both fixes. The final backtest was rerun with the fix and
   every verdict now includes separate held-out-season metrics.
-- Regenerated the live snapshot with `python -m engine.run_daily`: **20 matches, 740 predictions,
-  0 value bets** from `the-odds-api`. `/value-bets` returns `[]`, which is the honest result while
-  no market is approved.
-- Applied `sql/schema.sql` and imported all local history into Supabase. Final row counts:
-  **6 leagues, 178 teams, 14,039 matches, 812,974 odds rows, 740 predictions, 4 market verdicts**.
-  The daily job mirrored the live snapshot successfully. Added batched/retry-safe REST inserts with
-  two regression tests; full suite re-run → **29 passed**.
+- Regenerated the live snapshot with `python -m engine.run_daily` from `the-odds-api` for the top
+  five European leagues (EPL, La Liga, Bundesliga, Serie A, Ligue 1): **98 matches, 2,294
+  predictions, 0 value bets**. `/value-bets` returns `[]`, which is the honest result while no
+  market is approved. The on-screen date filter only filters this snapshot; it does not fetch new
+  odds or change market verdicts.
+- Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the top-five
+  live snapshot. Current row counts: **6 leagues, 178 teams, 14,090 matches, 815,446 odds rows,
+  3,034 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
+  tests; full suite re-run → **29 passed**.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
 ### Market verdicts

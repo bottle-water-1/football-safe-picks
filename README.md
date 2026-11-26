@@ -29,8 +29,9 @@ Rejected markets are a valid result, not a failed build. Current verdicts are wr
 
 - History: [football-data.co.uk](https://www.football-data.co.uk/) CSVs (no key).
 - Live fixtures/results: API-Football free tier (100 requests/day).
-- Odds: The Odds API free tier (small monthly quota). Only configured sports/markets are requested;
-  request counts and remaining quota are logged in `data/processed/*_quota.json`.
+- Odds: The Odds API free tier (small monthly quota). The default `ODDS_API_SPORTS` covers the top
+  five European leagues (EPL, La Liga, Bundesliga, Serie A, Ligue 1); only configured sports/markets
+  are requested, and request counts are logged in `data/processed/*_quota.json`.
   If a free key rejects BTTS/corners markets, the job retries once with `h2h,totals`. Real Odds API
   events are also used as fixtures when API-Football's free plan blocks the current season.
 

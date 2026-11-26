@@ -105,7 +105,11 @@ class Config:
     odds_quota_floor: int = _env_int("ODDS_QUOTA_FLOOR", 2)
     football_quota_floor: int = _env_int("FOOTBALL_QUOTA_FLOOR", 10)
     odds_api_sports: tuple[str, ...] = tuple(
-        _env_list("ODDS_API_SPORTS", "soccer_epl")
+        _env_list(
+            "ODDS_API_SPORTS",
+            "soccer_epl,soccer_spain_la_liga,soccer_germany_bundesliga,"
+            "soccer_italy_serie_a,soccer_france_ligue_one",
+        )
     )
     api_football_leagues: tuple[str, ...] = tuple(
         _env_list(
