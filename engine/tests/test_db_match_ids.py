@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from engine import run_daily
 from engine.config import CONFIG
+from engine.data.fetch_odds import SPORT_KEYS
 
 
 class FakeDB:
@@ -42,3 +43,8 @@ def test_new_league_and_teams_are_created(monkeypatch) -> None:
     assert mapping["ucl-1"] > 0
     assert [row["code"] for row in client.rows["leagues"]] == ["E0", "UCL"]
     assert {row["name"] for row in client.rows["teams"]} == {"Ajax", "Porto"}
+
+
+def test_europa_competitions_are_mapped() -> None:
+    assert SPORT_KEYS["UEL"] == "soccer_uefa_europa_league"
+    assert SPORT_KEYS["UECL"] == "soccer_uefa_europa_conference_league"

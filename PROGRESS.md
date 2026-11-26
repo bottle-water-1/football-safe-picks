@@ -120,7 +120,7 @@ there are no live paper bets to show yet.
 
 ## Final verification
 
-- `python -m pytest engine/tests api/tests -q` → **30 passed** after the live-competition changes.
+- `python -m pytest engine/tests api/tests -q` → **31 passed** after the live-competition changes.
 - `npm.cmd run build` → **PASS** (8 routes); `npx.cmd tsc --noEmit` → **PASS**.
 - Full all-league walk-forward backtest with monthly periods (`BACKTEST_FREQUENCY=M`; the weekly
   default was prohibitively slow and was stopped).
@@ -129,21 +129,26 @@ there are no live paper bets to show yet.
   backtest now matches by season start year and the verdict logic now reads the stored holdout
   metrics. Two regression tests cover both fixes. The final backtest was rerun with the fix and
   every verdict now includes separate held-out-season metrics.
-- Regenerated the live snapshot with `python -m engine.run_daily` from `the-odds-api` for the top
-  five European leagues (EPL, La Liga, Bundesliga, Serie A, Ligue 1): **98 matches, 2,294
-  predictions, 0 value bets**. `/value-bets` returns `[]`, which is the honest result while no
-  market is approved. The on-screen date filter only filters this snapshot; it does not fetch new
-  odds or change market verdicts.
+- Regenerated the live snapshot with `python -m engine.run_daily` from `the-odds-api`. It now covers
+  **8 competitions**: EPL, La Liga, Bundesliga, Serie A, Ligue 1, Champions League, Europa League
+  and Europa Conference League. Final snapshot: **152 matches, 2,627 predictions, 0 value bets**.
+  `/value-bets` returns `[]`, which is the honest result while no market is approved. The on-screen
+  date filter only filters this snapshot; it does not fetch older matches, refit models, or change
+  market verdicts.
 - Added UEFA Champions League (`soccer_uefa_champs_league`, league code `UCL`) to the configured
   sports and taught the Supabase mirror to create previously unseen leagues/teams automatically,
   with a regression test. A transient Odds API TLS timeout caused one run to fall back to a labelled
   historical demo; the prior real snapshot was restored from Supabase, then a successful live run
   produced **116 matches across six competitions, including 18 UCL fixtures, with 2,553
   predictions and 0 value bets**.
+- Added UEFA Europa League (`soccer_uefa_europa_league`, `UEL`) and UEFA Europa Conference League
+  (`soccer_uefa_europa_conference_league`, `UECL`) to the default sports, sport/key maps and league
+  metadata. The successful final fetch added **18 UEL + 18 UECL fixtures**, reaching the 152-match
+  snapshot above.
 - Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the live
-  snapshots. Current row counts: **7 leagues, 210 teams, 14,141 matches, 816,107 odds rows,
-  6,290 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
-  tests; full suite re-run → **30 passed**.
+  snapshots. Current row counts: **9 leagues, 265 teams, 14,177 matches, 816,227 odds rows,
+  9,731 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
+  tests; full suite re-run → **31 passed**.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
 ### Market verdicts

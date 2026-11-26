@@ -108,7 +108,8 @@ class Config:
         _env_list(
             "ODDS_API_SPORTS",
             "soccer_epl,soccer_spain_la_liga,soccer_germany_bundesliga,"
-            "soccer_italy_serie_a,soccer_france_ligue_one,soccer_uefa_champs_league",
+            "soccer_italy_serie_a,soccer_france_ligue_one,soccer_uefa_champs_league,"
+            "soccer_uefa_europa_league,soccer_uefa_europa_conference_league",
         )
     )
     api_football_leagues: tuple[str, ...] = tuple(

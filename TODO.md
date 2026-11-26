@@ -33,6 +33,7 @@ Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used wh
 - [x] **Phase 6 — Live data + automation**
   - [x] API-Football fixtures + The Odds API odds with quota tracking
   - [x] Real Odds API event fallback for fixtures when API-Football free tier blocks current season
+  - [x] Live scope covers top five leagues + UCL/UEL/UECL (8 competitions)
   - [x] `run_daily.py` orchestration
   - [x] GitHub Actions daily + keepalive workflows
   - [x] Tests (mocked) + live dry run + recorded result
@@ -43,3 +44,4 @@ Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used wh
   - [x] Tests + recorded result
 - [x] **Final** — PROGRESS.md summary, README setup steps, git history (one commit per passing phase)
   - [x] Corrected holdout season, full backtest rerun and regenerated live snapshot
+  - [x] Clarified that the value-bet date filter searches only the current snapshot (8 competitions)

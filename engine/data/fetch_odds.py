@@ -31,6 +31,8 @@ SPORT_KEYS = {
     "I1": "soccer_italy_serie_a",
     "F1": "soccer_france_ligue_one",
     "UCL": "soccer_uefa_champs_league",
+    "UEL": "soccer_uefa_europa_league",
+    "UECL": "soccer_uefa_europa_conference_league",
 }
 
 

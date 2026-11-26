@@ -98,8 +98,8 @@ export function ValueBetsClient() {
   return (
     <>
       <PageHeader
-        title="Today / Value bets"
-        subtitle="Ranked by edge, highest first. Every stake is a fraction of your paper bankroll."
+        title="Value bets"
+        subtitle="Ranked by edge, highest first. Filters search the current snapshot, not all history."
       />
 
       {notice ? (
@@ -173,13 +173,18 @@ export function ValueBetsClient() {
             Clear filters
           </button>
         </div>
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          The date picker filters the latest snapshot (upcoming fixtures). It does not fetch past
+          matches or change market verdicts.
+        </p>
       </Card>
 
       {loading ? <LoadingState label="Loading value bets…" /> : null}
       {!loading && error ? <ErrorState message={error} onRetry={retry} /> : null}
       {!loading && !error && visible.length === 0 ? (
-        <EmptyState title="No bet today.">
-          No value bet matched these filters. Check back after the next update, or clear the filters.
+        <EmptyState title={date ? `No bets for ${date}` : "No value bets in this snapshot"}>
+          No value bet matched these filters. This is the honest result while no market is approved;
+          changing the date does not fetch older matches or create new bets.
         </EmptyState>
       ) : null}
 

@@ -1,8 +1,8 @@
 # Football Value Bet Finder
 
 A phone-first app that estimates football match probabilities and ranks **value bets** by edge.
-It never promises "sure" bets: when nothing passes the rules, the home screen says **No bet today.**
-Paper trading only — no real money.
+It never promises "sure" bets: when nothing passes the rules, the home screen says there are
+**no value bets in this snapshot**. Paper trading only — no real money.
 
 > Predictions are estimates, not guarantees. Paper trading only.
 
@@ -18,6 +18,12 @@ Paper trading only — no real money.
 | Database schema | `sql/schema.sql` | Supabase/Postgres with read-only anon policies |
 | Automation | `.github/workflows/` | Daily update + Supabase keepalive |
 
+## Reading the value-bets screen
+
+The date picker filters the matches already loaded in the current snapshot (normally the next seven
+days). It does **not** fetch older matches, refit models, or change market verdicts. With zero
+approved markets, every date shows zero bets — that is the honest result, not a broken filter.
+
 ## Markets are judged independently
 
 A market only produces value bets if its walk-forward backtest status is `approved`.
@@ -30,8 +36,9 @@ Rejected markets are a valid result, not a failed build. Current verdicts are wr
 - History: [football-data.co.uk](https://www.football-data.co.uk/) CSVs (no key).
 - Live fixtures/results: API-Football free tier (100 requests/day).
 - Odds: The Odds API free tier (small monthly quota). The default `ODDS_API_SPORTS` covers the top
-  five European leagues plus the UEFA Champions League; only configured sports/markets are requested,
-  and request counts are logged in `data/processed/*_quota.json`.
+  five European leagues plus the UEFA Champions League, Europa League and Europa Conference League;
+  only configured sports/markets are requested, and request counts are logged in
+  `data/processed/*_quota.json`.
   If a free key rejects BTTS/corners markets, the job retries once with `h2h,totals`. Real Odds API
   events are also used as fixtures when API-Football's free plan blocks the current season.
 
