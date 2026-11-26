@@ -120,7 +120,7 @@ there are no live paper bets to show yet.
 
 ## Final verification
 
-- `python -m pytest engine/tests api/tests -q` → **27 passed**.
+- `python -m pytest engine/tests api/tests -q` → **30 passed** after the live-competition changes.
 - `npm.cmd run build` → **PASS** (8 routes); `npx.cmd tsc --noEmit` → **PASS**.
 - Full all-league walk-forward backtest with monthly periods (`BACKTEST_FREQUENCY=M`; the weekly
   default was prohibitively slow and was stopped).
@@ -134,10 +134,16 @@ there are no live paper bets to show yet.
   predictions, 0 value bets**. `/value-bets` returns `[]`, which is the honest result while no
   market is approved. The on-screen date filter only filters this snapshot; it does not fetch new
   odds or change market verdicts.
-- Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the top-five
-  live snapshot. Current row counts: **6 leagues, 178 teams, 14,090 matches, 815,446 odds rows,
-  3,034 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
-  tests; full suite re-run → **29 passed**.
+- Added UEFA Champions League (`soccer_uefa_champs_league`, league code `UCL`) to the configured
+  sports and taught the Supabase mirror to create previously unseen leagues/teams automatically,
+  with a regression test. A subsequent live run hit an Odds API TLS timeout; the app correctly fell
+  back to a labelled historical demo, and the prior real snapshot was restored from Supabase
+  (`source: the-odds-api-cache`, 71 matches, 3,034 predictions). UCL fixtures will appear on the next
+  successful live fetch.
+- Applied `sql/schema.sql` and imported all local history into Supabase, then mirrored the live
+  snapshots. Current row counts: **6 leagues, 178 teams, 14,096 matches, 815,698 odds rows,
+  3,737 predictions, 4 market verdicts**. Added batched/retry-safe REST inserts with two regression
+  tests; full suite re-run → **30 passed**.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
 
 ### Market verdicts

@@ -30,6 +30,7 @@ SPORT_KEYS = {
     "D1": "soccer_germany_bundesliga",
     "I1": "soccer_italy_serie_a",
     "F1": "soccer_france_ligue_one",
+    "UCL": "soccer_uefa_champs_league",
 }
 
 

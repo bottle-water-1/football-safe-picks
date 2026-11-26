@@ -25,7 +25,7 @@ from engine.data.fetch_odds import (
     load_cached_odds,
     request_odds_events,
 )
-from engine.data.import_history import import_history
+from engine.data.import_history import LEAGUE_INFO, import_history
 from engine.db import db, is_available
 from engine.logging_config import get_logger
 from engine.markets import registered_factories
@@ -329,8 +329,42 @@ def settle_pending_bets(
 # ---- Supabase persistence (optional) --------------------------------------
 def _db_match_ids(fixtures: Iterable[Mapping[str, Any]], config: Config) -> dict[str, int]:
     client = db(config)
+    fixtures = list(fixtures)
     teams = {str(row["name"]): int(row["id"]) for row in client.select("teams", "id,name")}
     leagues = {str(row["code"]): int(row["id"]) for row in client.select("leagues", "id,code")}
+
+    # Live feeds can include competitions outside the historical CSVs (e.g. UCL).
+    # Create their league/team rows so those fixtures can still be persisted.
+    unknown_leagues = sorted({
+        str(fixture["league"]) for fixture in fixtures
+        if fixture.get("league") and str(fixture["league"]) not in leagues
+    })
+    if unknown_leagues:
+        client.insert(
+            "leagues",
+            [
+                {"code": code, "name": LEAGUE_INFO.get(code, (code, None))[0],
+                 "country": LEAGUE_INFO.get(code, (None, None))[1]}
+                for code in unknown_leagues
+            ],
+            upsert=True, on_conflict="code",
+        )
+        leagues = {str(row["code"]): int(row["id"]) for row in client.select("leagues", "id,code")}
+
+    unknown_teams = sorted({
+        (str(name), leagues[str(fixture["league"])])
+        for fixture in fixtures if fixture.get("league")
+        for name in (fixture.get("home_team"), fixture.get("away_team"))
+        if name and str(name) not in teams
+    })
+    if unknown_teams:
+        client.insert(
+            "teams",
+            [{"name": name, "league_id": league_id} for name, league_id in unknown_teams],
+            upsert=True, on_conflict="name,league_id",
+        )
+        teams = {str(row["name"]): int(row["id"]) for row in client.select("teams", "id,name")}
+
     existing = client.select("matches", "id,league_id,kickoff,home_team_id,away_team_id")
     keys = {
         (int(row["league_id"]), str(row["kickoff"]), int(row["home_team_id"]), int(row["away_team_id"])): int(row["id"])

@@ -25,6 +25,7 @@ LEAGUE_INFO = {
     "D1": ("Bundesliga", "Germany"),
     "I1": ("Serie A", "Italy"),
     "F1": ("Ligue 1", "France"),
+    "UCL": ("UEFA Champions League", "Europe"),
 }
 
 
