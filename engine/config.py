@@ -1,0 +1,167 @@
+"""Single source of truth for thresholds and runtime configuration.
+
+Values come from environment variables (including a local .env file) with sane
+defaults. The `settings` database table can override thresholds at runtime;
+`Config.with_overrides()` applies those overrides without mutating the original.
+No threshold is hardcoded in the modeling or value code.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+from typing import Any, Mapping
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+SQL_DIR = ROOT / "sql"
+
+
+def load_env(path: Path | None = None) -> None:
+    """Populate os.environ from a .env file without adding a dependency.
+
+    Existing environment variables win; real secrets are never logged.
+    """
+    path = path or (ROOT / ".env")
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+load_env()
+
+
+def _env_float(key: str, default: float) -> float:
+    try:
+        return float(os.getenv(key, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_int(key: str, default: int) -> int:
+    try:
+        return int(os.getenv(key, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_list(key: str, default: str) -> list[str]:
+    return [part.strip() for part in os.getenv(key, default).split(",") if part.strip()]
+
+
+@dataclass(frozen=True)
+class Config:
+    # Value-bet thresholds (section 6 of the spec).
+    min_edge: float = _env_float("MIN_EDGE", 0.03)
+    min_ev: float = _env_float("MIN_EV", 0.05)
+    min_odds: float = _env_float("MIN_ODDS", 1.5)
+    max_odds: float = _env_float("MAX_ODDS", 6.0)
+    kelly_fraction: float = _env_float("KELLY_FRACTION", 0.25)
+    max_stake_pct: float = _env_float("MAX_STAKE_PCT", 0.02)
+    bankroll: float = _env_float("BANKROLL", 1000.0)
+
+    # History and data collection.
+    history_leagues: tuple[str, ...] = tuple(_env_list("HISTORY_LEAGUES", "E0,E1,SP1,D1,I1,F1"))
+    history_seasons: tuple[str, ...] = tuple(
+        _env_list("HISTORY_SEASONS", "2019,2020,2021,2022,2023,2024")
+    )
+    min_team_matches: int = _env_int("MIN_TEAM_MATCHES", 8)
+
+    # Models.
+    decay_half_life_days: float = _env_float("DECAY_HALF_LIFE_DAYS", 365.0)
+    train_max_days: float = _env_float("TRAIN_MAX_DAYS", 730.0)
+    prior_strength_weight: float = _env_float("PRIOR_STRENGTH_WEIGHT", 2.0)
+    max_goals_grid: int = _env_int("MAX_GOALS_GRID", 10)
+    goals_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("GOALS_LINES", "0.5,1.5,2.5,3.5,4.5")
+    )
+    corner_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("CORNER_LINES", "8.5,9.5,10.5,11.5,12.5")
+    )
+    team_corner_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("TEAM_CORNER_LINES", "3.5,4.5,5.5")
+    )
+    corner_alpha: float | None = (
+        float(os.environ["CORNER_ALPHA"]) if os.getenv("CORNER_ALPHA") else None
+    )
+    model_version: str = os.getenv("MODEL_VERSION", "poisson-dc-v1")
+
+    # Backtesting.
+    backtest_frequency: str = os.getenv("BACKTEST_FREQUENCY", "W-MON")
+    holdout_seasons: tuple[str, ...] = tuple(_env_list("HOLDOUT_SEASONS", "2024"))
+    margin_removal: str = os.getenv("MARGIN_REMOVAL", "proportional")  # or "shin"
+
+    # Live data quota protection and free-tier scope.
+    odds_quota_floor: int = _env_int("ODDS_QUOTA_FLOOR", 2)
+    football_quota_floor: int = _env_int("FOOTBALL_QUOTA_FLOOR", 10)
+    odds_api_sports: tuple[str, ...] = tuple(
+        _env_list("ODDS_API_SPORTS", "soccer_epl")
+    )
+    api_football_leagues: tuple[str, ...] = tuple(
+        _env_list(
+            "API_FOOTBALL_LEAGUES",
+            "E0:39,E1:40,SP1:135,D1:78,I1:90,F1:61",
+        )
+    )
+    live_days_ahead: int = _env_int("LIVE_DAYS_AHEAD", 7)
+    live_days_back: int = _env_int("LIVE_DAYS_BACK", 2)
+
+    # Service configuration.
+    database_url: str = os.getenv("DATABASE_URL", "")
+    supabase_url: str = os.getenv("SUPABASE_URL", "")
+    api_football_key: str = os.getenv("API_FOOTBALL_KEY", "")
+    odds_api_key: str = os.getenv("ODDS_API_KEY", "")
+    odds_api_regions: str = os.getenv("ODDS_API_REGIONS", "uk")
+    odds_api_markets: str = os.getenv("ODDS_API_MARKETS", "h2h,totals,btts,corners")
+    log_level: str = os.getenv("LOG_LEVEL", "INFO")
+
+    def with_overrides(self, overrides: Mapping[str, Any]) -> "Config":
+        """Return a copy with validated overrides from the settings table."""
+        valid = {f.name for f in fields(self)}
+        clean: dict[str, Any] = {}
+        for key, value in overrides.items():
+            if key not in valid:
+                continue
+            current = getattr(self, key)
+            try:
+                if isinstance(current, bool):
+                    clean[key] = str(value).lower() in {"1", "true", "yes", "on"}
+                elif isinstance(current, float):
+                    clean[key] = float(value)
+                elif isinstance(current, int):
+                    clean[key] = int(value)
+                elif isinstance(current, tuple):
+                    clean[key] = tuple(
+                        part.strip() for part in str(value).split(",") if part.strip()
+                    )
+                else:
+                    clean[key] = str(value)
+            except (TypeError, ValueError):
+                continue
+        return replace(self, **clean)
+
+    def as_settings_dict(self) -> dict[str, str]:
+        names = [
+            "min_edge", "min_ev", "min_odds", "max_odds", "kelly_fraction",
+            "max_stake_pct", "bankroll", "decay_half_life_days", "min_team_matches",
+        ]
+        # Keep whole-number settings friendly in the UI and on round-trips:
+        # a bankroll of 2000 should not come back as "2000.0".
+        return {
+            name: f"{getattr(self, name):g}" if isinstance(getattr(self, name), float)
+            else str(getattr(self, name))
+            for name in names
+        }
+
+
+CONFIG = Config()

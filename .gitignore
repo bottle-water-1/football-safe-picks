@@ -1,0 +1,22 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Cached / generated data
+data/raw/
+data/processed/
+*.log
+
+# Node
+node_modules/
+web/.next/
+web/out/
+web/*.tsbuildinfo

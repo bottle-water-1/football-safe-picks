@@ -1,0 +1,11 @@
+# Engine / API (all free, open-source packages)
+numpy>=1.26,<3
+pandas>=2.1,<3
+scipy>=1.11,<2
+statsmodels>=0.14,<0.15
+scikit-learn>=1.3,<2
+fastapi>=0.110,<1
+uvicorn[standard]>=0.27,<1
+psycopg[binary]>=3.1,<4
+pytest>=8,<10
+httpx>=0.27,<1
