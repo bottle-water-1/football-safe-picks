@@ -99,3 +99,36 @@ def test_aliases_file_is_valid_json() -> None:
     data = json.loads(Path(__file__).parents[1].joinpath("data", "aliases.json").read_text(encoding="utf-8"))
     assert "man utd" in data
     assert len(data) > 50
+
+
+def test_import_writes_local_history_even_when_supabase_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sample_csv: Path
+) -> None:
+    from engine.data import import_history as importer
+
+    processed = tmp_path / "processed"
+    calls: list[object] = []
+    monkeypatch.setattr(importer, "PROCESSED_DIR", processed)
+    monkeypatch.setattr(importer, "is_available", lambda *args, **kwargs: True)
+    monkeypatch.setattr(importer, "_import_to_db", lambda frame: calls.append(frame))
+
+    stats = importer.import_history([sample_csv])
+
+    assert stats["storage"] == "supabase"
+    assert len(calls) == 1
+    assert (processed / "history_matches.csv").exists()
+    assert (processed / "history_odds.csv").exists()
+
+
+def test_backtest_loaders_tolerate_missing_local_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine import backtest, safe_backtest
+
+    monkeypatch.setattr(backtest, "PROCESSED_DIR", tmp_path)
+    monkeypatch.setattr(safe_backtest, "PROCESSED_DIR", tmp_path)
+
+    for loader in (backtest.load_history_locally, safe_backtest.load_history_locally):
+        matches, odds = loader()
+        assert matches.empty
+        assert odds.empty

@@ -488,10 +488,16 @@ def save_market_status(metrics: Mapping[str, Mapping[str, Any]], config: Config 
 
 
 def load_history_locally() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read the local CSV fallback produced by the importer."""
-    matches = pd.read_csv(PROCESSED_DIR / "history_matches.csv")
-    odds = pd.read_csv(PROCESSED_DIR / "history_odds.csv")
-    return matches, odds
+    """Read the local CSV fallback produced by the importer.
+
+    An empty frame tells ``main()`` to import history first; hosted runners do
+    not carry these gitignored files between jobs.
+    """
+    matches_path = PROCESSED_DIR / "history_matches.csv"
+    odds_path = PROCESSED_DIR / "history_odds.csv"
+    if not matches_path.exists() or not odds_path.exists():
+        return pd.DataFrame(), pd.DataFrame()
+    return pd.read_csv(matches_path), pd.read_csv(odds_path)
 
 
 def main() -> None:

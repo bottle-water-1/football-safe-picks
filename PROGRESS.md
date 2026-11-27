@@ -593,5 +593,24 @@ for `safe_picks`, `calibration_tables` and `research_notes`. `npx.cmd tsc --noEm
 calibration tables total about 12 MB; one PostgREST insert of all rows repeatedly hit `WriteTimeout`.
 `engine/safe_backtest.py` now inserts one calibration table per request, and `engine/db.py` uses a
 120-second HTTP client timeout. Full `python -m pytest engine/tests api/tests -p no:warnings
---tb=short` → **90 passed** after the fix. GitHub secrets, a remote and hosted Actions verification
-remain owner-side; no key values were printed or committed.
+--tb=short` → **90 passed** after the fix. GitHub secrets and a remote are now configured; hosted Actions verification remains pending; no key
+values were printed or committed.
+
+---
+
+## Hosted workflow import fix
+
+**Found:** hosted run
+`https://github.com/bottle-water-1/football-safe-picks/actions/runs/46010102098` failed in the
+optional V1 backtest with `FileNotFoundError: data/processed/history_matches.csv`. The hosted import
+step succeeded into Supabase, so `import_history()` skipped writing the gitignored local CSVs that
+both backtests replay from.
+
+**Fixed:** `engine/data/import_history.py` now always writes the local history snapshot, even when
+Supabase import succeeds, while keeping `storage: supabase` in the stats. `engine/backtest.py` and
+`engine/safe_backtest.py` now return empty frames when the CSVs are absent so their `main()` functions
+import history first instead of crashing. Added two regression tests for the Supabase-success local
+write and the missing-CSV loaders.
+
+**Checks:** full `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **92 passed**.
+A hosted rerun is required to confirm the workflow end to end.

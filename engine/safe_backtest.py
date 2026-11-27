@@ -881,9 +881,11 @@ def save_results(report: Mapping[str, Any], config: Config | None = None) -> str
 
 
 def load_history_locally() -> tuple[pd.DataFrame, pd.DataFrame]:
-    matches = pd.read_csv(PROCESSED_DIR / "history_matches.csv")
-    odds = pd.read_csv(PROCESSED_DIR / "history_odds.csv")
-    return matches, odds
+    matches_path = PROCESSED_DIR / "history_matches.csv"
+    odds_path = PROCESSED_DIR / "history_odds.csv"
+    if not matches_path.exists() or not odds_path.exists():
+        return pd.DataFrame(), pd.DataFrame()
+    return pd.read_csv(matches_path), pd.read_csv(odds_path)
 
 
 def main() -> None:

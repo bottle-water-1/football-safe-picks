@@ -80,14 +80,17 @@ def sanity_stats(frame: HistoryFrame) -> dict[str, Any]:
     return stats
 
 
-def _write_local_snapshot(frame: HistoryFrame, stats: dict[str, Any]) -> None:
+def _write_local_snapshot(
+    frame: HistoryFrame, stats: dict[str, Any], *, warn: bool = True
+) -> None:
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     frame.matches.to_csv(PROCESSED_DIR / "history_matches.csv", index=False)
     frame.odds.to_csv(PROCESSED_DIR / "history_odds.csv", index=False)
     (PROCESSED_DIR / "import_stats.json").write_text(
         json.dumps(stats, indent=2, default=str), encoding="utf-8"
     )
-    log.warning("Supabase unavailable or schema missing: saved history locally in %s", PROCESSED_DIR)
+    if warn:
+        log.warning("Supabase unavailable or schema missing: saved history locally in %s", PROCESSED_DIR)
 
 
 def _kickoff_key(value: Any) -> str:
@@ -234,6 +237,7 @@ def import_history(
     normalizer = TeamNormalizer()
     frame = load_all_history(paths, normalizer=normalizer, config=cfg)
     stats = sanity_stats(frame)
+    wrote_local = False
     if use_db and is_available(cfg):
         try:
             _import_to_db(frame)
@@ -241,15 +245,14 @@ def import_history(
         except Exception as exc:
             log.error("Supabase import failed (%s); keeping local snapshot", type(exc).__name__)
             _write_local_snapshot(frame, stats)
+            wrote_local = True
             stats["storage"] = "local-csv-fallback"
             stats["storage_error"] = str(exc)[:300]
     else:
-        _write_local_snapshot(frame, stats)
         stats["storage"] = "local-csv-fallback"
-    (PROCESSED_DIR / "import_stats.json").parent.mkdir(parents=True, exist_ok=True)
-    (PROCESSED_DIR / "import_stats.json").write_text(
-        json.dumps(stats, indent=2, default=str), encoding="utf-8"
-    )
+    # Backtests replay from local CSVs even when Supabase import succeeds.
+    if not wrote_local:
+        _write_local_snapshot(frame, stats, warn=False)
     return stats
 
 
