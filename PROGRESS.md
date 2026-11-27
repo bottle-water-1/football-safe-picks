@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-2 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-3 complete and committed.
 
 ---
 
@@ -298,5 +298,68 @@ minimum sample, clip range and OOS split names) are in `engine/config.py`.
 
 **Result: PASS.** Phase 2 is implemented and verified; market approval and the safe backtest are
 not done yet, so the app must still say no market is approved for safe picks.
+
+---
+
+## V2 Phase 3 — Safe backtest and market approval
+
+**Built:** `engine/safe_backtest.py`, an annual (`SAFE_BACKTEST_FREQUENCY=YS`) walk-forward replay
+over the full local history. At each period start it freezes a `GoalModel`, the Phase 1 feature
+values (form, head-to-head, goal profile, standings, referee context, importance) and league base
+rates, all using only `kickoff < as_of` matches; the final `2024-25` season is held out completely.
+Every enabled safe selection is generated from the same grid (double chance, draw-no-bet, selected
+totals and team goals; corners and BTTS remain disabled), anchored to margin-removed odds where
+available and shrunk to prior-only league base rates otherwise. Isotonic calibration is fitted per
+market on validation forecasts only and applied to both splits. A market is approved only when its
+calibrated `>= 0.80` bucket has `n >= 300` and `|actual - predicted| <= 3pp` on **both** validation
+and held-out data; everything else is `not_approved` and cannot be ranked. Selection uses
+`safety_score = calibrated_prob - sample_size_penalty - dispute_penalty - research_penalty -
+volatility_penalty`, one pick per match, top `picks_per_day`, with an explicit no-pick day when
+nothing qualifies.
+
+Added `safety_score()`/`sample_size_penalty()` to `engine/analysis/safe_markets.py`, the new
+threshold fields in `engine/config.py` (bucket edges, backtest frequency, four penalties,
+`MIN_PICK_SAMPLE_SIZE`, `DIVERSITY_SCORE_TOLERANCE`), and the V2 calibration/approval/pick tables
+and columns in `sql/schema.sql`. Reports persist as JSON locally and, when Supabase is reachable,
+to the V2 schema.
+
+**Checks:**
+- `python -m pytest engine/tests/test_safe_backtest.py -q` → **10 passed**, including a regression
+  test that the `2024-25` holdout season never enters validation periods, and that a frozen cache
+  ignores fixtures at or after the cutoff.
+- Full `python -m pytest engine/tests api/tests -q -p no:warnings` → **64 passed**.
+- Real `python -m engine.safe_backtest`: **153,232 validation forecasts** over six annual refits
+  (2019–2024) and **29,834 held-out forecasts**. Full report written to
+  `data/processed/safe_backtest.json` and verdicts to `data/processed/safe_market_status.json`
+  (both gitignored). The Supabase write failed with `DatabaseError` because the updated
+  `sql/schema.sql` has not yet been applied in this project, so the local JSON fallback was used;
+  no figure was edited by hand.
+
+**Market verdicts (calibrated `>= 0.80` bucket, predicted → actual):**
+
+| Market | Status | Validation | Held-out | Calibration version |
+|---|---|---:|---:|---|
+| `dnb` | approved | n=1,808, 86.3% → 86.3% | n=328, 86.2% → 88.4% | `7f9ed8abbf4c` |
+| `double_chance` | approved | n=5,303, 84.9% → 84.9% | n=1,082, 84.5% → 84.1% | `95fdedfe3bce` |
+| `team_goals` | approved | n=3,152, 86.2% → 86.2% | n=558, 85.8% → 88.7% | `f709e9da851a` |
+| `totals` | approved | n=2,487, 82.6% → 82.6% | n=483, 82.0% → 83.9% | `055a09b9bec7` |
+| `singles` | not_approved | n=61, 93.2% → 93.4% | n=7, 92.3% → 85.7% | `f3be04703a43` |
+
+`singles` fails the sample gate on both splits and its held-out gap is −6.6pp, so it is never
+ranked. In plain English the approved markets mean, for example, "when the app says 84%, it landed
+84% of the time (n = 1,082)" — never a promise.
+
+**Hypothetical daily-top replay** (approval gate, `min_safe_prob=0.80`, `min_fair_odds=1.12`,
+`min_pick_sample_size=20`, stats-only research penalty, no research and no placed bets):
+**1,160 days** replayed, 1,025 with picks and 135 no-pick days; **2,446 picks / 2,129 wins =
+87.04%**; 72.49% of days had all picks hit; longest losing streak 3 picks over 5 days. Held-out:
+414 picks / 367 wins = **88.65%**, split `team_goals` 1,462/1,284 (87.82%), `double_chance`
+605/525 (86.78%), `totals` 366/310 (84.70%), `dnb` 13/10 (76.92%). The reported +15% ROI is based
+on a single priced pick, so it is **not** a betting claim.
+
+**Result: PASS.** Market approval is now backed by held-out data, not fitted in-sample. The owner
+must apply the updated `sql/schema.sql` in Supabase before hosted backtests persist there; until
+then the local JSON verdicts are the source of truth. V1 markets remain rejected and no pick is
+described as sure, guaranteed or a safe bet.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.

@@ -96,11 +96,18 @@ create table if not exists paper_bets (
 
 create table if not exists market_status (
   market text primary key,
-  status text not null,             -- 'approved' | 'experimental' | 'rejected'
+  status text not null,             -- 'approved' | 'experimental' | 'rejected' | 'not_approved'
   brier numeric, log_loss numeric, roi numeric, n_bets int,
   baseline_log_loss numeric,
   detail text,
-  updated_at timestamptz default now()
+  updated_at timestamptz default now(),
+  -- Safe Picks (V2): market approval is stricter than V1's verdict.
+  approved_for_picks boolean default false,
+  model_version text,
+  calibration_version text,
+  buckets jsonb,
+  holdout_stats jsonb,
+  approval_detail jsonb
 );
 
 create table if not exists settings (
@@ -108,7 +115,59 @@ create table if not exists settings (
   value text
 );
 
+-- Existing V1 projects need the new Safe Picks columns on market_status.
+alter table market_status add column if not exists approved_for_picks boolean default false;
+alter table market_status add column if not exists model_version text;
+alter table market_status add column if not exists calibration_version text;
+alter table market_status add column if not exists buckets jsonb;
+alter table market_status add column if not exists holdout_stats jsonb;
+alter table market_status add column if not exists approval_detail jsonb;
+
+-- Safe Picks (V2) tables. Append-only: existing V1 data is untouched.
+create table if not exists research_notes (
+  id bigserial primary key,
+  match_id int references matches(id) on delete cascade,
+  note_date date not null,
+  payload jsonb not null,
+  researcher_confidence text,
+  created_at timestamptz default now(),
+  unique (match_id, note_date)
+);
+
+create table if not exists safe_picks (
+  id bigserial primary key,
+  pick_date date not null,
+  match_id int references matches(id),
+  market text not null,
+  selection text not null,
+  raw_prob numeric not null,
+  calibrated_prob numeric not null,
+  safety_score numeric not null,
+  penalties jsonb,
+  fair_odds numeric not null,
+  stage text not null,              -- 'provisional' | 'final'
+  reasons jsonb,
+  risks jsonb,
+  rank int,
+  model_version text,
+  calibration_version text,
+  user_odds numeric,
+  played boolean default false,
+  result text default 'pending',    -- pending | won | lost | void
+  created_at timestamptz default now()
+);
+
+create table if not exists calibration_tables (
+  market text not null,
+  version text not null,
+  table_json jsonb not null,
+  created_at timestamptz default now(),
+  primary key (market, version)
+);
+
 -- Indexes for the read paths used by the API.
+create index if not exists idx_safe_picks_date on safe_picks (pick_date, rank);
+create index if not exists idx_research_notes_match_date on research_notes (match_id, note_date);
 create index if not exists idx_matches_kickoff on matches (kickoff);
 create index if not exists idx_matches_status_kickoff on matches (status, kickoff);
 create index if not exists idx_odds_match_market on odds (match_id, market);
@@ -124,7 +183,8 @@ declare
 begin
   foreach t in array array[
     'leagues','teams','team_aliases','matches','odds','predictions',
-    'value_bets','paper_bets','market_status','settings'
+    'value_bets','paper_bets','market_status','settings',
+    'research_notes','safe_picks','calibration_tables'
   ] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists "anon_read" on %I', t);

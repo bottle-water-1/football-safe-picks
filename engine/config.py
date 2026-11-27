@@ -180,6 +180,20 @@ class Config:
     calibration_oos_splits: tuple[str, ...] = tuple(
         _env_list("CALIBRATION_OOS_SPLITS", "validation,walk_forward")
     )
+    calibration_bucket_edges: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("CALIBRATION_BUCKET_EDGES", "0.70,0.75,0.80,0.85,0.90,1.00")
+    )
+    safe_backtest_frequency: str = os.getenv("SAFE_BACKTEST_FREQUENCY", "YS")
+
+    # Safety scoring and daily simulation (Phase 3); reused by the picker later.
+    min_pick_sample_size: int = _env_int("MIN_PICK_SAMPLE_SIZE", 20)
+    safety_sample_min_n: int = _env_int("SAFETY_SAMPLE_MIN_N", 40)
+    safety_sample_penalty: float = _env_float("SAFETY_SAMPLE_PENALTY", 0.08)
+    safety_dispute_penalty: float = _env_float("SAFETY_DISPUTE_PENALTY", 0.05)
+    safety_research_penalty: float = _env_float("SAFETY_RESEARCH_PENALTY", 0.10)
+    safety_volatility_penalty: float = _env_float("SAFETY_VOLATILITY_PENALTY", 0.02)
+    volatility_high_scoring_rate: float = _env_float("VOLATILITY_HIGH_SCORING_RATE", 0.50)
+    diversity_score_tolerance: float = _env_float("DIVERSITY_SCORE_TOLERANCE", 0.01)
 
     # Service configuration.
     database_url: str = os.getenv("DATABASE_URL", "")

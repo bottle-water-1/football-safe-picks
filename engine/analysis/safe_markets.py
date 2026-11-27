@@ -73,6 +73,41 @@ def fair_odds(probability: float) -> float:
     return 1.0 / value
 
 
+def sample_size_penalty(sample_size: int, config: Config | None = None) -> float:
+    """Penalise thin data linearly, capped by config.
+
+    A feature with no sample gets the full configured penalty; a feature with
+    at least ``safety_sample_min_n`` matches gets none.
+    """
+    cfg = config or CONFIG
+    minimum = max(1, int(cfg.safety_sample_min_n))
+    cap = max(0.0, float(cfg.safety_sample_penalty))
+    observed = max(0, int(sample_size))
+    if observed >= minimum:
+        return 0.0
+    return min(cap, (minimum - observed) / minimum * cap)
+
+
+def safety_score(
+    calibrated_prob: float,
+    *,
+    sample_size: int = 0,
+    disputed: bool = False,
+    config: Config | None = None,
+    research_penalty: float = 0.0,
+    volatility_penalty: float = 0.0,
+) -> float:
+    """Headline safety score. All deductions are explicit and configurable."""
+    cfg = config or CONFIG
+    score = float(calibrated_prob)
+    score -= sample_size_penalty(sample_size, cfg)
+    if disputed:
+        score -= max(0.0, float(cfg.safety_dispute_penalty))
+    score -= max(0.0, float(research_penalty))
+    score -= max(0.0, float(volatility_penalty))
+    return float(score)
+
+
 def require_calibrated(probability: MarketProbability) -> float:
     """Return a calibrated probability or refuse to rank an uncalibrated one."""
     if probability.calibrated_prob is None:
