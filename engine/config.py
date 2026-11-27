@@ -195,6 +195,20 @@ class Config:
     volatility_high_scoring_rate: float = _env_float("VOLATILITY_HIGH_SCORING_RATE", 0.50)
     diversity_score_tolerance: float = _env_float("DIVERSITY_SCORE_TOLERANCE", 0.01)
 
+    # Research notes (Phase 4); every multiplier and penalty is configurable.
+    adj_rotation_likely: float = _env_float("ADJ_ROTATION_LIKELY", 0.95)
+    research_penalty_rotation: float = _env_float("RESEARCH_PENALTY_ROTATION", 0.03)
+    research_penalty_unconfirmed_lineup: float = _env_float(
+        "RESEARCH_PENALTY_UNCONFIRMED_LINEUP", 0.01
+    )
+    research_penalty_low_confidence: float = _env_float(
+        "RESEARCH_PENALTY_LOW_CONFIDENCE", 0.04
+    )
+    research_penalty_medium_confidence: float = _env_float(
+        "RESEARCH_PENALTY_MEDIUM_CONFIDENCE", 0.01
+    )
+    max_research_penalty: float = _env_float("MAX_RESEARCH_PENALTY", 0.10)
+
     # Service configuration.
     database_url: str = os.getenv("DATABASE_URL", "")
     supabase_url: str = os.getenv("SUPABASE_URL", "")

@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-3 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-4 complete and committed.
 
 ---
 
@@ -361,5 +361,44 @@ on a single priced pick, so it is **not** a betting claim.
 must apply the updated `sql/schema.sql` in Supabase before hosted backtests persist there; until
 then the local JSON verdicts are the source of truth. V1 markets remain rejected and no pick is
 described as sure, guaranteed or a safe bet.
+
+---
+
+## V2 Phase 4 — Research notes
+
+**Built:** `engine/research.py` implements research mode "A" end to end. `parse_research_note()`
+strictly validates Claude's JSON (allowed roles/statuses/impacts/rotation risks/confidences, ISO
+dates, source URLs) and collects every field error before returning anything, so a malformed note
+is rejected whole instead of half-applied. Team names go through the existing `TeamNormalizer`
+and aliases; unmatched teams and missing entries are warnings and produce no silent guess.
+`adjust_xg()` applies the configured multipliers (key attacker out/high x0.90, medium x0.95,
+doubtful counts half; defender/keeper out boosts the opponent x1.08/x1.10; likely rotation shrinks
+both sides and adds a penalty; unconfirmed lineup and low confidence add further penalties), then
+caps the total change at +/-20% of expected goals. `rescale_grid()` rebuilds the score grid from
+the adjusted lambdas, `market_probabilities()` and `calibrate_probabilities()` recompute every
+selection, and `safety_score()` re-ranks with the new research penalty. Picks start
+**Provisional** and only become **Final** when a matching note is applied (with
+`REQUIRE_RESEARCH=true`); reasons explicitly say "no absences reported in the research notes"
+instead of claiming there are no injuries. `apply_research_notes()` re-ranks the whole slate.
+Validated notes and sources persist to the `research_notes` table (service key stays in the
+backend). `ManualProvider` reads pasted notes; `LLMSearchProvider` is only a documented stub that
+raises `NotImplementedError` — no paid service or new API key.
+
+`engine/brief.py` builds the copyable brief: shortlisted matches by provisional safety score
+(capped by `BRIEF_MAX_MATCHES`), their stats, a six-point checklist (injuries/suspensions, lineup,
+rotation, tactics, motivation, unusual context), instructions to use the web, cite sources, write
+"not found" when unknown and answer only with JSON, plus the full schema and a short example.
+
+**Checks:**
+- `python -m pytest engine/tests/test_research.py -q -p no:warnings` → **7 passed**:
+  valid note parses and adjusts both sides; malformed note is rejected whole with field paths
+  (including invalid JSON); unmatched team is a warning with no guessed adjustment; six stacked
+  absences are capped at 0.80/1.20; applying a note promotes a pick from Provisional to Final and
+  changes its calibrated probability, fair odds and safety score; brief contains the checklist,
+  schema and example; the LLM stub raises `NotImplementedError`.
+- Full `python -m pytest engine/tests api/tests -q -p no:warnings` → **71 passed**.
+
+**Result: PASS.** The manual research loop is ready for the picker/API work; no research is
+invented and no pick is presented as guaranteed.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.
