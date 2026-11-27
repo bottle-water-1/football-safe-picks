@@ -29,7 +29,8 @@ def sample_csv(tmp_path: Path) -> Path:
     rows = [
         {
             "Date": "03/08/2024", "HomeTeam": "Man United", "AwayTeam": "Man City",
-            "FTHG": 1, "FTAG": 3, "FTR": "A", "HC": 4, "AC": 7, "HF": 10, "AF": 12,
+            "FTHG": 1, "FTAG": 3, "FTR": "A", "HTHG": 0, "HTAG": 2,
+            "HST": 3, "AST": 6, "HC": 4, "AC": 7, "HF": 10, "AF": 12,
             "HY": 1, "AY": 2, "HR": 0, "AR": 0, "Referee": "A Referee",
             "B365H": 2.50, "B365D": 3.40, "B365A": 2.80,
             "B365CH": 2.60, "B365CD": 3.30, "B365CA": 2.70,
@@ -75,6 +76,11 @@ def test_csv_cleaning_and_odds_extraction(sample_csv: Path) -> None:
     assert int(frame.matches.loc[0, "home_corners"]) == 4
     assert pd.isna(frame.matches.loc[1, "home_corners"])
     assert int(frame.matches.loc[0, "home_goals"]) == 1
+    assert int(frame.matches.loc[0, "home_first_half_goals"]) == 0
+    assert int(frame.matches.loc[0, "away_first_half_goals"]) == 2
+    assert int(frame.matches.loc[0, "home_shots_on_target"]) == 3
+    assert int(frame.matches.loc[0, "away_shots_on_target"]) == 6
+    assert pd.isna(frame.matches.loc[1, "home_first_half_goals"])  # optional columns stay nullable
 
     markets = set(frame.odds["market"])
     assert markets == {"1x2", "ou_goals"}

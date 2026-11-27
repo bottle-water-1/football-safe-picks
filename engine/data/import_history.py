@@ -40,8 +40,10 @@ def sanity_stats(frame: HistoryFrame) -> dict[str, Any]:
         else {}
     )
     key_columns = [
-        "kickoff", "home_goals", "away_goals", "home_corners", "away_corners",
-        "home_fouls", "away_fouls", "home_xg", "away_xg", "referee",
+        "kickoff", "home_goals", "away_goals", "home_first_half_goals",
+        "away_first_half_goals", "home_shots_on_target", "away_shots_on_target",
+        "home_corners", "away_corners", "home_fouls", "away_fouls",
+        "home_xg", "away_xg", "referee",
     ]
     missing = {
         col: int(matches[col].isna().sum()) if col in matches.columns else len(matches)

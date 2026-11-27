@@ -153,6 +153,14 @@ class Config:
     adj_goalkeeper_high: float = _env_float("ADJ_GOALKEEPER_HIGH", 1.10)
     importance_points: int = _env_int("IMPORTANCE_POINTS", 6)
     late_season_matchday: int = _env_int("LATE_SEASON_MATCHDAY", 30)
+    european_spots: int = _env_int("EUROPEAN_SPOTS", 4)
+    relegation_spots: int = _env_int("RELEGATION_SPOTS", 3)
+    congestion_days: int = _env_int("CONGESTION_DAYS", 3)
+    profile_goal_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("PROFILE_GOAL_LINES", "1.5,2.5,3.5")
+    )
+    high_scoring_goals: int = _env_int("HIGH_SCORING_GOALS", 4)
+    referee_bias_min_n: int = _env_int("REFEREE_BIAS_MIN_N", 30)
 
     # Service configuration.
     database_url: str = os.getenv("DATABASE_URL", "")

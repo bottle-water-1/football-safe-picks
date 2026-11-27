@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phase 0 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phase 0 and Phase 1 complete and committed.
 
 ---
 
@@ -223,5 +223,43 @@ truth over an older embedded copy in `snapshot.json`.
 - Regenerated history sample: **2,000 picks** (816 won, 1,184 lost; 1,104 `1x2`, 896 `ou_goals`).
 
 **Result: PASS.** Phase 0 is complete; Phase 1 can start.
+
+---
+
+## V2 Phase 1 — Features
+
+**Built:** `engine/analysis/features.py` with `FeatureValue` (value + sample size + missing columns)
+and `StandingsRow`. Pure functions compute recent form (overall/home/away, time-weighted),
+head-to-head, goal patterns (failed-to-score, clean sheets, first-half share, over rates),
+referee context, rebuilt league standings, and rule-based importance flags. All of them go through
+one strict `kickoff < as_of` gate, so the fixture being analysed and all later results are invisible.
+`build_features()` normalizes live team names with the existing alias table and returns one
+`FeatureValue` per feature; an already-fitted `GoalModel` can supply `home_advantage` with its own
+sample size. New thresholds (congestion window, goal-profile lines, European/relegation spots,
+referee bias minimum, high-scoring cutoff) live in `engine/config.py`, not in the feature code.
+
+`engine/data/clean.py` now preserves nullable `HTHG/HTAG/HST/AST` from the raw CSVs; legacy frames
+and synthetic tests without those columns report `sample_size=0` for the affected support metrics
+instead of failing. Referee values are explicitly marked as context only, never as goal-market
+inputs, matching the spec's honesty rule.
+
+**Checks:**
+- Real local import regeneration (`36` cached CSVs): **14,019 matches**, **811,701 odds rows**.
+  First-half goals and shots on target are present in **14,018** matches (1 legacy row missing).
+- `python -m pytest engine/tests/test_analysis_features.py -q` → **5 passed**:
+  - a fixture at exactly the cutoff and a later match with 99/1234 goals, shots, cards and referee
+    data produce *identical* feature values and sample sizes to the history without them;
+  - known numeric checks (form 7/3 points per game, H2H 2 home wins, first-half share 7/16);
+  - legacy CSV columns missing → `sample_size=0`/`None` and explicit `missing` fields;
+  - importance is `unknown` early, then correctly flags title/Europe/relegation/dead-rubber and
+    fixture congestion late;
+  - rebuilt `E0` `2024-25` table at `2025-05-26T00:00:00Z` has 20 teams, all on 38 matches:
+    Liverpool 84 (+45), Arsenal 74 (+35), Man City 71 (+28), Chelsea 69, Newcastle 66,
+    Aston Villa 66, Nottingham Forest 65; Southampton 12 at the bottom.
+- `python -m pytest engine/tests/test_data.py -q` → **4 passed** (nullable raw columns parsed and
+  missing values tolerated).
+- Full `python -m pytest engine/tests api/tests -q` → **48 passed**.
+
+**Result: PASS.** Phase 1 is implemented and verified; no phase 2 code has been started yet.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.
