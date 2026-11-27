@@ -6,13 +6,15 @@ so the whole app is usable before the owner applies the SQL schema.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from engine.config import CONFIG, PROCESSED_DIR, Config
+from engine.data.clean import normalize_key
 from engine.db import db, is_available
 from engine.logging_config import get_logger
 
@@ -137,32 +139,91 @@ def save_safe_picks(payload: Mapping[str, Any]) -> Path:
     return SAFE_PICKS_PATH
 
 
+_SAFE_RESULTS = frozenset({"won", "lost", "void"})
+
+
+def _safe_pick_identity(row: Mapping[str, Any]) -> tuple[str, ...]:
+    """Natural key for a pick, independent of its daily rank."""
+    match = row.get("match") or {}
+    match_id = row.get("match_id") or match.get("match_id") or ""
+    return (
+        normalize_key(str(match_id)),
+        normalize_key(str(match.get("home") or "")),
+        normalize_key(str(match.get("away") or "")),
+        str(row.get("market") or ""),
+        str(row.get("selection") or ""),
+        f"{float(row.get('line') or 0):.2f}",
+    )
+
+
+def _safe_pick_id(date: str, row: Mapping[str, Any]) -> str:
+    raw = "|".join([date, *_safe_pick_identity(row)])
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+    return f"local-{date}-{digest}"
+
+
 def upsert_safe_picks(
     date: str, rows: Sequence[Mapping[str, Any]], meta: Mapping[str, Any] | None = None
 ) -> list[dict[str, Any]]:
-    """Replace one date's picks while keeping the rest of the tracker history."""
+    """Replace one date's picks without losing owner-entered tracker state."""
     payload = load_safe_picks()
+    now = datetime.now(timezone.utc).isoformat()
+    previous: dict[tuple[str, ...], dict[str, Any]] = {}
+    for row in payload["picks"]:
+        if row.get("pick_date") == date:
+            previous.setdefault(_safe_pick_identity(row), row)
+
     stored: list[dict[str, Any]] = []
+    active_identities: set[tuple[str, ...]] = set()
     for rank, row in enumerate(rows, 1):
+        identity = _safe_pick_identity(row)
+        active_identities.add(identity)
         item = dict(row)
+        old = previous.get(identity)
+        if old is not None:
+            # Generated fields change; played/result/price and the stable id do not.
+            item = {**old, **item}
+            item["id"] = old.get("id") or item.get("id") or _safe_pick_id(date, item)
+            item["created_at"] = old.get("created_at") or item.get("created_at") or now
+        else:
+            item["id"] = item.get("id") or _safe_pick_id(date, item)
+            item["created_at"] = item.get("created_at") or now
         item.update({
-            "id": item.get("id") or f"local-{date}-{rank}",
             "pick_date": date,
             "rank": rank,
-            "played": bool(item.get("played", False)),
-            "result": item.get("result") or "pending",
-            "user_odds": item.get("user_odds"),
-            "created_at": item.get("created_at") or datetime.now(timezone.utc).isoformat(),
+            "played": bool(old.get("played", False)) if old is not None else bool(item.get("played", False)),
+            "result": (old.get("result") if old is not None else item.get("result")) or "pending",
+            "user_odds": old.get("user_odds") if old is not None else item.get("user_odds"),
+            "superseded": False,
         })
         stored.append(item)
+
+    # A rerun can drop a pick that no longer qualifies. Keep it in the tracker
+    # when the owner already priced/played/settled it, but hide it from today's list.
+    archived: list[dict[str, Any]] = []
+    for row in payload["picks"]:
+        if row.get("pick_date") != date:
+            continue
+        identity = _safe_pick_identity(row)
+        if identity in active_identities:
+            continue
+        if row.get("played") or row.get("result") in _SAFE_RESULTS or row.get("user_odds") is not None:
+            archived.append({**row, "superseded": True})
+
     remaining = [row for row in payload["picks"] if row.get("pick_date") != date]
-    payload["picks"] = stored + remaining
-    payload["meta"] = {**payload["meta"], date: dict(meta or {})}
-    payload["generated_at"] = datetime.now(timezone.utc).isoformat()
+    date_rows = stored + archived
+    payload["picks"] = date_rows + remaining
+    payload["meta"] = {
+        **payload["meta"],
+        date: {**(payload["meta"].get(date) or {}), **(meta or {})},
+    }
+    payload["generated_at"] = now
     payload["source"] = "local-json"
     save_safe_picks(payload)
     if is_available():
         try:
+            client = db()
+            client.delete("safe_picks", {"pick_date": date})
             db_rows = [
                 {
                     key: row[key] for key in (
@@ -173,10 +234,10 @@ def upsert_safe_picks(
                     )
                     if key in row and not (key == "match_id" and not str(row[key]).isdigit())
                 }
-                for row in stored
+                for row in date_rows
             ]
             if db_rows:
-                db().insert("safe_picks", db_rows)
+                client.insert("safe_picks", db_rows)
         except Exception as exc:
             log.warning("Could not save safe picks to Supabase: %s", type(exc).__name__)
     return stored

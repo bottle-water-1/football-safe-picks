@@ -20,8 +20,10 @@ It never promises an outcome: when nothing passes the rules, the home screen say
    in plain language; valid notes make the matching picks **Final** and re-rank them.
 4. Return to Today's Picks, enter the bookmaker price for each pick and use the live
    "worth it / too low" result. Do not take a price below fair odds plus the configured buffer.
-5. Click **I played this** only if you actually placed the bet. Use **Tracker** to settle the pick.
-   If no candidate passes the gates, the home screen says **No safe pick today** and nothing is
+5. Click **I played this** only if you actually placed the bet. **Tracker** keeps the pick, your
+   price and its result. The daily job also settles past picks automatically when real results are
+   available; the **Mark won/lost/void** buttons remain as a manual fallback.
+6. If no candidate passes the gates, the home screen says **No safe pick today** and nothing is
    weakened to fill the list.
 
 ## What is built
@@ -30,7 +32,7 @@ It never promises an outcome: when nothing passes the rules, the home screen say
 |---|---|---|
 | Historical data + models | `engine/` | Poisson/Dixon-Coles goals, Negative Binomial corners, plug-in markets |
 | Value logic + backtest | `engine/value.py`, `engine/backtest.py` | Walk-forward, holdout season, Brier/log loss/calibration/ROI/CLV |
-| Daily job | `engine/run_daily.py` | Fetch → fit → predict → rank → settle, with local snapshot fallback |
+| Daily job | `engine/run_daily.py` | Fetch → fit → predict → rank V1 bets and Safe Picks → store → settle, with local JSON fallback |
 | API | `api/` | FastAPI endpoints in `SPEC.md` §10 |
 | Frontend | `web/` | Next.js App Router + TypeScript + Tailwind; Today's Picks, Research, Tracker, Model health, Advanced |
 | Safe Picks | `engine/safe_service.py`, `engine/picker.py`, `engine/research.py` | Calibrated safe markets, one pick per match, manual research notes, honest daily replay |
@@ -108,11 +110,17 @@ Direct Postgres connections are not required; the Python code uses Supabase's fr
 python -m engine.data.fetch_history
 python -m engine.data.import_history --no-download   # prints row counts and missing values
 python -m engine.backtest                            # monthly walk-forward; writes verdicts + simulated history picks
+python -m engine.safe_backtest                       # annual Safe Picks replay, calibration and approvals
 python -m engine.run_daily --dry-run                 # no live API calls; labelled historical demo
-python -m engine.run_daily                           # live fixtures/odds when keys are present
+python -m engine.run_daily --settle-only             # settle past picks without rebuilding today's list
+python -m engine.run_daily                           # live fixtures/odds; stores Safe Picks and settles results
 python -m uvicorn api.main:app --reload --port 8000
 ```
 
+Each `run_daily` stores the day's provisional Safe Picks in the tracker
+(`data/processed/safe_picks.json` without Supabase) and settles past pending picks from real results.
+Reruns preserve manual odds, played marks and results by match/market/selection/line; picks that no
+longer qualify are kept as `superseded` only when the owner has already interacted with them.
 If no live fixtures are available, `run_daily` writes a snapshot with
 `"source": "historical-demo"` using the last real CSV matchday. It does **not** invent future fixtures.
 
@@ -152,8 +160,10 @@ Tracker, Match analysis, Model health and Advanced screens.
 ## Automation
 
 - `.github/workflows/daily_update.yml` runs twice daily: cached CSV refresh, import, optional
-  honest backtest (set repository variable `RUN_BACKTEST=true`), then `run_daily`. All steps receive
-  the Supabase and data-provider secrets from repository secrets.
+  honest V1 backtest (`RUN_BACKTEST=true`), Safe-market calibration and approvals (unless
+  `RUN_SAFE_BACKTEST=false`), then `run_daily` to store Safe Picks and settle past results.
+  It uploads `snapshot.json`, `safe_backtest.json` and `safe_picks.json` for inspection.
+  All steps receive the Supabase and data-provider secrets from repository secrets.
 - `.github/workflows/keepalive.yml` pings Supabase every three days.
 - Add the same keys as GitHub Actions secrets. Secrets are never committed.
 

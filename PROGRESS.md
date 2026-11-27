@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-7 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-8 complete and committed.
 
 ---
 
@@ -513,3 +513,67 @@ play or skip.
 eligibility still live in the engine. Hosted Actions secrets, a configured `API_ACCESS_KEY`, the V2
 Supabase schema, live team news and automatic LLM search remain owner-side or blocked as recorded
 above.
+
+---
+
+## V2 Phase 8 — Daily Safe Picks automation
+
+**Built:** `engine/run_daily.py` now shares `safe_service.rows_from_daily()` with the API, stores the
+day's provisional Safe Picks, and settles past pending picks from snapshot/history results using the
+same `selection_outcome()` rules as the backtest. Real winner/loser/void outcomes are written as
+`won`/`lost`/`void` with the score, settlement time and `settled_by=results`; future kickoffs are
+skipped and unknown results stay pending. `--settle-only` settles both V1 paper bets and Safe Picks
+without rebuilding the list, and the CLI reports stored/settled counts. The manual
+`/safe-picks/{id}/settle` endpoint remains available as a fallback.
+
+`api/repository.py` now keys stored picks by natural identity (match id/teams + market + selection +
+line) instead of daily rank, so reruns preserve the stable id, manual bookmaker odds, played marks
+and results. A pick that no longer qualifies is kept as `superseded=True` only when the owner has
+already priced, played or settled it; today's API views hide those archived rows while Tracker
+history retains them. `upsert_safe_picks()` also replaces one date's Supabase rows instead of
+appending duplicates. `safe_service._fit_as_of()` now uses the earliest kickoff (or `now`, if
+earlier), so a historical demo slate can never fit on its own results. `ResearchablePick.as_dict()`
+carries `volatility_penalty` through the same path.
+
+`.github/workflows/daily_update.yml` runs `python -m engine.safe_backtest` unless
+`RUN_SAFE_BACKTEST=false`, then runs `run_daily` for Safe Picks storage and settlement, and uploads
+`snapshot.json`, `safe_backtest.json` and `safe_picks.json`. README now documents the commands and
+the tracker/auto-settlement behaviour.
+
+**Checks:**
+- `python -m pytest engine/tests/test_run_daily.py -q -p no:warnings --tb=short` → **7 passed**.
+  New tests cover daily storage plus result settlement, rerun state preservation and stale-row
+  archiving, future-pick skipping, draw-no-bet voids and the strict fit cutoff.
+- Full `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **90 passed**.
+- Real `python -m engine.run_daily --dry-run`: labelled `historical-demo` snapshot with 19 matches,
+  703 predictions and 0 value bets; **3 Safe Picks stored for 2025-05-25 and 3 settled from real
+  results** (`team_goals`, `home_over_0.5`, all won on historical scores). The existing
+  `2026-11-27` `totals over_1.5` pick remained pending, confirming reruns preserve other dates.
+- Real API smoke (uvicorn on localhost): `/safe-picks/history` returned **4 tracked picks** with
+  3 settled wins; the embedded and standalone `/safe-picks/performance` responses both reported
+  **3 settled, 3 wins, 100% hit rate**. These are replayed picks, not placed bets.
+- `git diff --check` → no whitespace errors (Git only reported routine LF→CRLF normalization notices).
+
+**Approved markets used by the stored picks:** `dnb`, `double_chance`, `team_goals` and `totals`
+from the Phase 3 held-out approval gate. `singles` remains `not_approved`; corners and BTTS remain
+disabled. Every stored pick still shows its probability and `1 / probability` fair odds, and the
+Reality check stays on the home screen.
+
+**Result: PASS.** A real dry run produced Safe Picks and settled past picks from results, and the API
+served the updated tracker. The following remain owner-side or blocked: hosted GitHub Actions cannot
+be verified until repository secrets are added; local `.env` has no `API_ACCESS_KEY`, so runtime
+writes and `/settings` require the same value in FastAPI and Next; the V2 Supabase schema has not
+been applied here, so the mirror logs `DatabaseError` and local JSON is the source of truth;
+API-Football's free tier rejects the current season, so the Odds API event fallback is used; live
+injuries, lineups, suspensions and tactics are unavailable free, so the manual research brief flow
+is required. V1 still has no approved market and `/value-bets` correctly returns `[]`. No remote is
+configured, so nothing was pushed. No pick is described as sure, guaranteed or a safe bet.
+
+### Owner next steps
+
+1. Apply the current `sql/schema.sql` in Supabase and add all provider/Supabase keys to Actions
+   secrets. Set `RUN_SAFE_BACKTEST=false` only if deliberate; calibration runs by default.
+2. Set the same `API_ACCESS_KEY` for the Python API and Next server before using write endpoints.
+3. Verify one hosted daily run, then deploy the API and `web/` build.
+4. Use the daily brief → paste Claude JSON → enter bookmaker price → play or skip workflow; settle
+   manually only when the hosted result feed cannot resolve a pick.

@@ -1,8 +1,9 @@
-"""Daily orchestration: fetch -> fit -> predict -> value bets -> settle.
+"""Daily orchestration: fetch -> fit -> predict -> value bets -> Safe Picks -> settle.
 
 Run locally with ``python -m engine.run_daily --dry-run`` (no live API calls)
-or from GitHub Actions with live keys. Supabase is used when its schema is
-applied; otherwise the API reads the JSON snapshot written here.
+or from GitHub Actions with live keys. Provisional Safe Picks are stored in the
+tracker and past picks are settled from real results. Supabase is used when its
+schema is applied; otherwise the API reads the JSON files written here.
 """
 
 from __future__ import annotations
@@ -11,10 +12,13 @@ import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
 
+from api import repository
+from engine import safe_service
 from engine.backtest import GOAL_MODULES, MODULE_TO_MARKET, load_history_locally
 from engine.config import CONFIG, PROCESSED_DIR, Config
 from engine.data.fetch_fixtures import fetch_live_fixtures, load_cached_fixtures
@@ -25,6 +29,7 @@ from engine.data.fetch_odds import (
     load_cached_odds,
     request_odds_events,
 )
+from engine.data.clean import normalize_key
 from engine.data.import_history import LEAGUE_INFO, import_history
 from engine.db import db, is_available
 from engine.logging_config import get_logger
@@ -32,6 +37,7 @@ from engine.markets import registered_factories
 from engine.models.corner_model import CornerModel
 from engine.models.goal_model import GoalModel
 from engine.paper import settle_paper_bet
+from engine.safe_backtest import selection_outcome
 from engine.value import OddsQuote, find_value_bets
 
 log = get_logger(__name__)
@@ -47,6 +53,7 @@ def empty_snapshot() -> dict[str, Any]:
         "source": "empty",
         "matches": [], "predictions": [], "odds": [], "value_bets": [],
         "market_status": {}, "paper_bets": [], "settings": {},
+        "safe_picks_run": {},
     }
 
 
@@ -326,6 +333,119 @@ def settle_pending_bets(
     return settled
 
 
+# ---- Safe Picks automation -------------------------------------------------
+def _safe_actual(row: Any) -> SimpleNamespace | None:
+    """Only a finished result with both goal counts can settle a pick."""
+    try:
+        home = int(row.home_goals)
+        away = int(row.away_goals)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return SimpleNamespace(home_goals=home, away_goals=away)
+
+
+def _safe_result_lookup(
+    fixtures: Iterable[Mapping[str, Any]], history: pd.DataFrame
+) -> tuple[dict[str, SimpleNamespace], dict[tuple[str, str, str], SimpleNamespace]]:
+    by_id: dict[str, SimpleNamespace] = {}
+    by_identity: dict[tuple[str, str, str], SimpleNamespace] = {}
+
+    def add(row: Any, fallback_id: Any = None) -> None:
+        actual = _safe_actual(row)
+        if actual is None:
+            return
+        match_id = str(fallback_id or getattr(row, "id", None) or getattr(row, "get", lambda _: None)("id") or "")
+        if match_id and match_id != "None":
+            by_id.setdefault(match_id, actual)
+        home = normalize_key(getattr(row, "home_team", None) or getattr(row, "get", lambda _: None)("home_team") or "")
+        away = normalize_key(getattr(row, "away_team", None) or getattr(row, "get", lambda _: None)("away_team") or "")
+        kickoff = _timestamp(getattr(row, "kickoff", None) or getattr(row, "get", lambda _: None)("kickoff"))
+        if home and away and kickoff is not None:
+            by_identity.setdefault((home, away, kickoff.date().isoformat()), actual)
+
+    for fixture in fixtures:
+        add(fixture)
+    if not history.empty:
+        for row in history.itertuples(index=False):
+            add(row, str(row.match_key))
+    return by_id, by_identity
+
+
+def settle_pending_safe_picks(
+    snapshot: Mapping[str, Any],
+    fixtures: Iterable[Mapping[str, Any]],
+    history: pd.DataFrame,
+    now: pd.Timestamp | None = None,
+) -> int:
+    """Settle past picks from real results; the manual endpoint stays available."""
+    by_id, by_identity = _safe_result_lookup(fixtures, history)
+    cutoff = now or pd.Timestamp.now(tz="UTC")
+    settled = 0
+    for row in repository.load_safe_picks()["picks"]:
+        if str(row.get("result") or "pending") != "pending":
+            continue
+        match = row.get("match") or {}
+        kickoff = _timestamp(match.get("kickoff"))
+        if kickoff is None or kickoff >= cutoff:
+            continue
+        identity = (
+            normalize_key(match.get("home") or ""),
+            normalize_key(match.get("away") or ""),
+            kickoff.date().isoformat(),
+        )
+        actual = by_id.get(str(row.get("match_id") or match.get("match_id") or ""))
+        if actual is None:
+            actual = by_identity.get(identity)
+        if actual is None:
+            continue
+        outcome = selection_outcome(str(row.get("selection") or ""), actual)
+        result = "won" if outcome is True else ("lost" if outcome is False else "void")
+        updated = repository.update_safe_pick(str(row.get("id")), {
+            "result": result,
+            "score": f"{actual.home_goals}-{actual.away_goals}",
+            "settled_at": datetime.now(timezone.utc).isoformat(),
+            "settled_by": "results",
+        })
+        if updated is not None:
+            settled += 1
+    if settled:
+        log.info("Auto-settled %d Safe Picks from results", settled)
+    return settled
+
+
+def store_daily_safe_picks(
+    snapshot: dict[str, Any], config: Config, history: pd.DataFrame
+) -> dict[str, Any]:
+    """Build and store today's provisional picks, then settle older picks."""
+    date = safe_service.snapshot_date(snapshot)
+    daily = safe_service.build_daily(date, snapshot, config)
+    rows = safe_service.rows_from_daily(daily)
+    meta = {
+        "snapshot_generated_at": snapshot.get("generated_at"),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": snapshot.get("source"),
+        "picks": len(rows),
+        "combined_probability": daily.combined_probability,
+        "reality_check": dict(daily.reality_check),
+        "message": daily.message,
+    }
+    stored = repository.upsert_safe_picks(daily.date, rows, meta)
+    settled = settle_pending_safe_picks(
+        snapshot, snapshot.get("matches", []), history
+    )
+    summary = {
+        "date": daily.date,
+        "stored": len(stored),
+        "settled": settled,
+        "source": snapshot.get("source"),
+    }
+    log.info(
+        "Safe Picks %s: %d stored, %d settled from results",
+        daily.date, len(stored), settled,
+    )
+    return summary
+
+
 # ---- Supabase persistence (optional) --------------------------------------
 def _db_match_ids(fixtures: Iterable[Mapping[str, Any]], config: Config) -> dict[str, int]:
     client = db(config)
@@ -461,6 +581,14 @@ def run_daily(
     statuses = _load_statuses()
     if settle_only:
         settle_pending_bets(snapshot, snapshot.get("matches", []), pd.DataFrame(), snapshot.get("odds", []))
+        history, _ = _load_history()
+        settled = settle_pending_safe_picks(snapshot, snapshot.get("matches", []), history)
+        snapshot["safe_picks_run"] = {
+            "date": safe_service.snapshot_date(snapshot),
+            "stored": 0,
+            "settled": settled,
+            "source": "settle-only",
+        }
         save_snapshot(snapshot)
         return snapshot
 
@@ -511,6 +639,7 @@ def run_daily(
     snapshot["value_bets"] = bet_rows
     snapshot["market_status"] = _load_status_rows()
     settle_pending_bets(snapshot, fixtures, history, odds)
+    snapshot["safe_picks_run"] = store_daily_safe_picks(snapshot, cfg, history)
     save_snapshot(snapshot)
     persist_snapshot(snapshot, cfg)
     log.info("Snapshot %s: %d predictions, %d value bets", source, len(prediction_rows), len(bet_rows))
@@ -527,6 +656,11 @@ def main() -> None:
     print(f"Snapshot source: {snapshot.get('source')}")
     print(f"Value bets: {len(snapshot.get('value_bets', []))}")
     print(f" Predictions: {len(snapshot.get('predictions', []))}")
+    safe_run = snapshot.get("safe_picks_run") or {}
+    print(
+        f" Safe Picks: {safe_run.get('stored', 0)} stored, "
+        f"{safe_run.get('settled', 0)} settled from results"
+    )
 
 
 if __name__ == "__main__":

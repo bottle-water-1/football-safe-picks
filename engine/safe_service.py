@@ -7,7 +7,7 @@ result: the goal model and all features are fitted strictly before kickoff.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -125,14 +125,18 @@ def snapshot_date(snapshot: Mapping[str, Any] | None) -> str:
 
 
 def _fit_as_of(matches: Sequence[Mapping[str, Any]]) -> pd.Timestamp:
-    now = datetime.now(timezone.utc)
+    """Cutoff shared by every fixture in the slate.
+
+    Using the earliest kickoff means no fixture can see its own result. For a
+    future slate, ``now`` is earlier still, so it is equally strict. The old
+    historical-demo shortcut of fitting after the last kickoff leaked same-day
+    results into the picks and is deliberately not used here.
+    """
     kicks = [_utc(row.get("kickoff")) for row in matches]
     valid = [value for value in kicks if value is not None]
-    # Future fixtures: fit right now. Historical demo: just after the last kickoff.
-    chosen = now if any(value >= now for value in valid) else (
-        max(valid) + timedelta(seconds=1) if valid else now
-    )
-    return pd.Timestamp(chosen)
+    now = datetime.now(timezone.utc)
+    candidates = [now, *valid]
+    return pd.Timestamp(min(candidates))
 
 
 def _odds_map(match_id: Any, snapshot: Mapping[str, Any]) -> dict[str, float]:
@@ -241,6 +245,39 @@ def build_daily(
 ) -> DailyPicks:
     candidates = build_candidates(date, snapshot, config)
     return pick_daily(candidates, date or datetime.now(timezone.utc).date().isoformat(), config)
+
+
+def rows_from_daily(daily: DailyPicks) -> list[dict[str, Any]]:
+    """Tracker rows shared by the API and the daily job (no result data)."""
+    rows: list[dict[str, Any]] = []
+    for pick in daily.picks:
+        data = pick.as_dict()
+        match = data["match"]
+        rows.append({
+            "match_id": match["match_id"],
+            "match": match,
+            "market": data["market"],
+            "selection": data["selection"],
+            "line": data["line"],
+            "raw_prob": data["raw_prob"],
+            "calibrated_prob": data["calibrated_prob"],
+            "safety_score": data["safety_score"],
+            "penalties": data["penalties"],
+            "fair_odds": data["fair_odds"],
+            "stage": data["stage"],
+            "reasons": data["reasons"],
+            "risks": data["risks"],
+            "warnings": data["warnings"],
+            "sample_size": data["sample_size"],
+            "model_version": data["model_version"],
+            "calibration_version": data["calibration_version"],
+            "created_at": data["created_at"],
+            "xg_home": data["xg_home"],
+            "xg_away": data["xg_away"],
+            "research_penalty": data["research_penalty"],
+            "volatility_penalty": data["volatility_penalty"],
+        })
+    return rows
 
 
 def build_brief(

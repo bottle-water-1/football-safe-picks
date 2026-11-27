@@ -580,6 +580,7 @@ class ResearchablePick:
             "raw_prob": self.raw_prob, "calibrated_prob": self.calibrated_prob,
             "fair_odds": self.fair_odds, "safety_score": self.safety_score,
             "stage": self.stage, "research_penalty": self.research_penalty,
+            "volatility_penalty": self.volatility_penalty,
             "reasons": list(self.reasons), "risks": list(self.risks),
             "warnings": list(self.warnings),
             "sample_size": int(self.sample_size), "disputed": self.disputed,

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pandas as pd
 import pytest
 
-from engine import run_daily
+from api import repository
+from engine import run_daily, safe_service
 
 
 @pytest.fixture
@@ -100,3 +103,132 @@ def test_auto_settlement_records_closing_odds(
     assert bet["result"] == "won"
     assert bet["profit"] == 30.0
     assert bet["closing_odds"] == 3.5
+
+
+def _safe_row(match_id: str, home: str, away: str, kickoff: str) -> dict[str, Any]:
+    return {
+        "match_id": match_id,
+        "match": {
+            "home": home, "away": away, "league": "E0",
+            "kickoff": kickoff, "match_id": match_id,
+        },
+        "market": "double_chance", "selection": "1X", "line": 0.0,
+        "raw_prob": 0.85, "calibrated_prob": 0.85, "safety_score": 0.85,
+        "fair_odds": 1.0 / 0.85, "stage": "provisional",
+        "reasons": [], "risks": [], "sample_size": 50,
+    }
+
+
+def test_daily_run_stores_safe_picks_and_settles_past_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    synthetic_history: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    history, odds = synthetic_history
+    status_path = tmp_path / "market_status.json"
+    status_path.write_text(json.dumps({"1x2": {"market": "1x2", "status": "approved"}}), encoding="utf-8")
+    monkeypatch.setattr(run_daily, "SNAPSHOT_PATH", tmp_path / "snapshot.json")
+    monkeypatch.setattr(run_daily, "MARKET_STATUS_PATH", status_path)
+    monkeypatch.setattr(repository, "SAFE_PICKS_PATH", tmp_path / "safe_picks.json")
+    monkeypatch.setattr(repository, "is_available", lambda *a, **k: False)
+    monkeypatch.setattr(run_daily, "_load_history", lambda: (history, odds))
+    monkeypatch.setattr(run_daily, "persist_snapshot", lambda *a, **k: False)
+
+    kickoff = "2024-01-21T00:00:00+00:00"
+    row = _safe_row("E0|2024-24|20", "Alpha FC", "Beta FC", kickoff)
+    first = repository.upsert_safe_picks("2024-01-21", [row])
+    pick_id = first[0]["id"]
+    repository.update_safe_pick(pick_id, {"played": True, "user_odds": 1.18})
+
+    daily = SimpleNamespace(
+        date="2024-01-21", picks=(), combined_probability=0.0,
+        reality_check={"lines": []}, message="",
+    )
+    monkeypatch.setattr(
+        safe_service, "build_daily", lambda date, snap=None, cfg=None: daily
+    )
+    monkeypatch.setattr(
+        safe_service, "rows_from_daily", lambda value: [dict(row)]
+    )
+
+    snapshot = run_daily.run_daily(skip_live=True)
+    assert snapshot["safe_picks_run"]["stored"] == 1
+    assert snapshot["safe_picks_run"]["settled"] == 1
+
+    stored = {item["id"]: item for item in repository.load_safe_picks()["picks"]}
+    assert len(stored) == 1
+    settled = stored[pick_id]
+    assert settled["played"] is True
+    assert settled["user_odds"] == pytest.approx(1.18)
+    assert settled["result"] == "won"
+    assert settled["score"] == "2-0"
+    assert settled["settled_by"] == "results"
+    assert settled["superseded"] is False
+
+
+def test_safe_pick_rerun_preserves_state_and_archives_stale_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repository, "SAFE_PICKS_PATH", tmp_path / "safe_picks.json")
+    monkeypatch.setattr(repository, "is_available", lambda *a, **k: False)
+    first_row = _safe_row("m1", "Home FC", "Away FC", "2030-01-01T15:00:00+00:00")
+    second_row = _safe_row("m2", "Other FC", "Rivals FC", "2030-01-01T17:00:00+00:00")
+
+    initial = repository.upsert_safe_picks("2030-01-01", [first_row, second_row])
+    pick_id = initial[0]["id"]
+    repository.update_safe_pick(pick_id, {
+        "played": True, "user_odds": 1.22, "result": "won", "score": "2-1",
+    })
+
+    rerun = repository.upsert_safe_picks("2030-01-01", [second_row, first_row])
+    assert [row["id"] for row in rerun] == [initial[1]["id"], pick_id]
+    stored = {row["id"]: row for row in repository.load_safe_picks()["picks"]}
+    assert stored[pick_id]["rank"] == 2
+    assert stored[pick_id]["played"] is True
+    assert stored[pick_id]["user_odds"] == pytest.approx(1.22)
+    assert stored[pick_id]["result"] == "won"
+
+    repository.upsert_safe_picks("2030-01-01", [second_row])
+    final = {row["id"]: row for row in repository.load_safe_picks()["picks"]}
+    assert final[pick_id]["superseded"] is True
+    assert final[pick_id]["result"] == "won"
+    assert len(final) == 2
+
+
+def test_safe_settlement_skips_future_picks_and_voids_draw_no_bet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repository, "SAFE_PICKS_PATH", tmp_path / "safe_picks.json")
+    monkeypatch.setattr(repository, "is_available", lambda *a, **k: False)
+    past = _safe_row("m-past", "Home FC", "Away FC", "2024-01-01T15:00:00+00:00")
+    past.update({"market": "dnb", "selection": "1_DNB"})
+    future = _safe_row("m-future", "Future FC", "Rivals FC", "2030-01-01T15:00:00+00:00")
+    repository.upsert_safe_picks("2024-01-01", [past])
+    repository.upsert_safe_picks("2030-01-01", [future])
+
+    history = pd.DataFrame([{
+        "match_key": "m-past", "kickoff": "2024-01-01T15:00:00+00:00",
+        "home_team": "Home FC", "away_team": "Away FC",
+        "home_goals": 1, "away_goals": 1,
+    }])
+    count = run_daily.settle_pending_safe_picks(
+        {}, [], history, now=pd.Timestamp("2024-01-02T00:00:00+00:00")
+    )
+    assert count == 1
+    stored = {row["match_id"]: row for row in repository.load_safe_picks()["picks"]}
+    assert stored["m-past"]["result"] == "void"
+    assert stored["m-past"]["score"] == "1-1"
+    assert stored["m-future"]["result"] == "pending"
+
+
+def test_safe_fit_as_of_never_includes_the_earliest_fixture() -> None:
+    earlier = pd.Timestamp("2024-01-01T15:00:00+00:00")
+    later = pd.Timestamp("2024-01-01T18:00:00+00:00")
+    cutoff = safe_service._fit_as_of([
+        {"kickoff": earlier.isoformat()}, {"kickoff": later.isoformat()},
+    ])
+    assert cutoff == earlier
+    assert cutoff < later
+
+    future = pd.Timestamp.now(tz="UTC") + pd.Timedelta(days=1)
+    future_cutoff = safe_service._fit_as_of([{"kickoff": future.isoformat()}])
+    assert future_cutoff < future

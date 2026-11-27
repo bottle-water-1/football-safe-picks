@@ -46,31 +46,17 @@ def _decorate(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _rows_from_daily(daily: Any) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for pick in daily.picks:
-        data = pick.as_dict()
-        rows.append({
-            "match_id": data["match"]["match_id"],
-            "match": data["match"],
-            "market": data["market"], "selection": data["selection"], "line": data["line"],
-            "raw_prob": data["raw_prob"], "calibrated_prob": data["calibrated_prob"],
-            "safety_score": data["safety_score"], "penalties": data["penalties"],
-            "fair_odds": data["fair_odds"], "stage": data["stage"],
-            "reasons": data["reasons"], "risks": data["risks"],
-            "sample_size": data["sample_size"],
-            "model_version": data["model_version"],
-            "calibration_version": data["calibration_version"],
-            "created_at": data["created_at"],
-            "xg_home": data["xg_home"], "xg_away": data["xg_away"],
-        })
-    return rows
+    return safe_service.rows_from_daily(daily)
 
 
 def _view(date: str) -> dict[str, Any]:
     snapshot = repository.load_snapshot()
     stored = repository.load_safe_picks()
     meta = stored.get("meta", {}).get(date, {})
-    existing = [row for row in stored["picks"] if row.get("pick_date") == date]
+    existing = [
+        row for row in stored["picks"]
+        if row.get("pick_date") == date and not row.get("superseded")
+    ]
     if existing and meta.get("snapshot_generated_at") == snapshot.get("generated_at"):
         rows = existing
         combined = float(meta.get("combined_probability", 0.0))
@@ -137,7 +123,10 @@ def safe_picks_performance() -> dict[str, Any]:
         "hit_rate": (wins / len(settled)) if settled else None,
         "longest_win_streak": longest,
         "by_market": by_market,
-        "note": "Only picks marked played and settled are counted; backtest picks are simulated.",
+        "note": (
+            "Hit rate covers stored picks with a settled result; the played mark is recorded "
+            "separately. Backtest picks are simulated, not placed bets."
+        ),
     }
 
 
@@ -240,12 +229,15 @@ def post_research_note(payload: dict[str, Any]) -> dict[str, Any]:
         match_identity(pick.match.home, pick.match.away, normalizer): pick for pick in updated
     }
     stored = repository.load_safe_picks()
-    if not any(row.get("pick_date") == note.date for row in stored["picks"]):
+    if not any(
+        row.get("pick_date") == note.date and not row.get("superseded")
+        for row in stored["picks"]
+    ):
         _view(note.date)  # materialise provisional picks before applying a note
         stored = repository.load_safe_picks()
     applied = 0
     for row in stored["picks"]:
-        if row.get("pick_date") != note.date:
+        if row.get("pick_date") != note.date or row.get("superseded"):
             continue
         match = row.get("match") or {}
         key = match_identity(match.get("home", ""), match.get("away", ""), normalizer)
@@ -276,7 +268,8 @@ def post_research_note(payload: dict[str, Any]) -> dict[str, Any]:
         "date": note.date, "applied": applied,
         "warnings": list(result.warnings),
         "picks": [
-            _decorate(row) for row in stored["picks"] if row.get("pick_date") == note.date
+            _decorate(row) for row in stored["picks"]
+            if row.get("pick_date") == note.date and not row.get("superseded")
         ],
     }
 

@@ -43,16 +43,23 @@ jobs:
       - name: Import history and sanity stats
         run: python -m engine.data.import_history --no-download
 
-      - name: Weekly honest backtest (optional)
+      - name: Weekly honest V1 backtest (optional)
         if: vars.RUN_BACKTEST == 'true'
         run: python -m engine.backtest
 
-      - name: Fetch fixtures, odds, predictions, value bets, settlement
+      - name: Safe-market calibration and approvals
+        if: vars.RUN_SAFE_BACKTEST != 'false'
+        run: python -m engine.safe_backtest
+
+      - name: Fetch fixtures, odds, predictions, Safe Picks and settlement
         run: python -m engine.run_daily
 
-      - name: Upload snapshot artifact for inspection
+      - name: Upload daily artifacts for inspection
         uses: actions/upload-artifact@v4
         with:
-          name: football-snapshot
-          path: data/processed/snapshot.json
+          name: football-daily
+          path: |
+            data/processed/snapshot.json
+            data/processed/safe_backtest.json
+            data/processed/safe_picks.json
           if-no-files-found: warn
