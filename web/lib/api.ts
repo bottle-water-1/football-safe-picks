@@ -16,7 +16,9 @@ type QueryValue = string | number | boolean | null | undefined;
 
 function buildUrl(path: string, params?: Record<string, QueryValue>): string {
   const suffix = path.startsWith("/") ? path : `/${path}`;
-  const url = new URL(`${API_BASE_URL}${suffix}`);
+  const url = suffix.startsWith("/api/server/")
+    ? new URL(suffix, typeof window === "undefined" ? "http://localhost:3000" : window.location.origin)
+    : new URL(`${API_BASE_URL}${suffix}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value === null || value === undefined || value === "") continue;
@@ -90,6 +92,27 @@ export function apiPost<T>(path: string, body: unknown): Promise<T> {
 
 export function apiPut<T>(path: string, body: unknown): Promise<T> {
   return request<T>("PUT", path, { body });
+}
+
+// Owner-only actions go through the Next server route, which adds X-API-Key.
+function protectedPath(path: string): string {
+  const suffix = path.startsWith("/") ? path : `/${path}`;
+  return `/api/server${suffix}`;
+}
+
+export function apiGetProtected<T>(
+  path: string,
+  params?: Record<string, QueryValue>,
+): Promise<T> {
+  return request<T>("GET", protectedPath(path), { params });
+}
+
+export function apiPostProtected<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("POST", protectedPath(path), { body });
+}
+
+export function apiPutProtected<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("PUT", protectedPath(path), { body });
 }
 
 export function errorMessage(error: unknown): string {

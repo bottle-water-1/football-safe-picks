@@ -8,6 +8,7 @@ held out as an untouched test set and reported separately.
 from __future__ import annotations
 
 import json
+import math
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence
@@ -154,16 +155,27 @@ def _build_records(
                 continue
             key = (match_key, str(market), selection, float(line))
             key_close = (match_key, str(market), selection, float(line))
-            bet = bet_keys.get(key)
+            candidate = bet_keys.get(key)
+            # find_value_bets already keeps one quote per selection. Only the
+            # matching bookmaker/price may count as a bet, or n_bets is inflated
+            # once per bookmaker that offered the same selection.
+            selected = (
+                candidate
+                if candidate is not None
+                and str(candidate.bookmaker) == str(bookmaker)
+                and math.isclose(float(candidate.odds), float(price), rel_tol=0.0, abs_tol=1e-9)
+                else None
+            )
             result[str(market)].append(
                 EvaluationRecord(
                     market=str(market), selection=selection, model_prob=float(model_prob),
                     market_prob=fair[selection], odds=price, won=bool(won),
                     closing_odds=closing.get(key_close),
-                    stake_pct=float(bet.suggested_stake_pct) if bet else 0.0,
-                    bet=bet is not None,
+                    stake_pct=float(selected.suggested_stake_pct) if selected else 0.0,
+                    bet=selected is not None,
                     line=float(line), match_id=str(match_key), bookmaker=str(bookmaker),
-                    edge=float(bet.edge) if bet else 0.0, ev=float(bet.ev) if bet else 0.0,
+                    edge=float(selected.edge) if selected else 0.0,
+                    ev=float(selected.ev) if selected else 0.0,
                     split=split,
                 )
             )
@@ -235,6 +247,20 @@ def _fit_and_predict(
     return records, bets, calibration
 
 
+def sync_holdout_status(metrics: Mapping[str, dict]) -> None:
+    """Make nested held-out verdicts match the final market verdict.
+
+    The walk-forward simulation temporarily treats every market as approved so
+    hypothetical bets can be generated. That internal label must never survive
+    into stored results for a rejected market.
+    """
+    for values in metrics.values():
+        status = values.get("status")
+        holdout = values.get("holdout")
+        if isinstance(holdout, dict) and status:
+            holdout["status"] = status
+
+
 def _metrics_from(
     records: dict[str, list[EvaluationRecord]], statuses: dict[str, str], config: Config
 ) -> dict[str, dict]:
@@ -304,7 +330,9 @@ def walk_forward(
         for rows in holdout_records.values():
             pick_records.extend(rows)
         for market, rows in {**holdout_records, **holdout_calibration}.items():
-            holdout_metrics = market_metrics(rows, statuses.get(market, "experimental"))
+            # A held-out season is a test, not a second approval. Never label
+            # it "approved" before the combined validation + holdout verdict.
+            holdout_metrics = market_metrics(rows, "experimental")
             holdout_metrics.pop("calibration", None)
             metrics.setdefault(market, {"market": market, "status": "experimental"})["holdout"] = holdout_metrics
 
@@ -320,6 +348,7 @@ def walk_forward(
             market, values["status"], fmt(values.get("brier")), fmt(values.get("log_loss")),
             fmt(values.get("baseline_log_loss")), values.get("n_bets"), fmt(values.get("roi")),
         )
+    sync_holdout_status(metrics)
     save_backtest_picks(pick_records, frame, cfg)
     save_market_status(metrics, cfg)
     return metrics
@@ -443,18 +472,19 @@ def save_market_status(metrics: Mapping[str, Mapping[str, Any]], config: Config 
                 "detail": json.dumps(detail, default=str),
             }
         )
-    if is_available(cfg):
-        try:
-            db(cfg).insert("market_status", payload, upsert=True, on_conflict="market")
-            log.info("Saved %d market verdicts to Supabase", len(payload))
-            return
-        except Exception as exc:
-            log.warning("Could not save verdicts to Supabase: %s", type(exc).__name__)
+    # Always refresh the local verdict file, even when Supabase is available:
+    # the API and UI read it as a coherent companion to snapshot.json.
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     (PROCESSED_DIR / "market_status.json").write_text(
         json.dumps({row["market"]: row for row in payload}, indent=2, default=str), encoding="utf-8"
     )
     log.info("Saved %d market verdicts locally", len(payload))
+    if is_available(cfg):
+        try:
+            db(cfg).insert("market_status", payload, upsert=True, on_conflict="market")
+            log.info("Saved %d market verdicts to Supabase", len(payload))
+        except Exception as exc:
+            log.warning("Could not save verdicts to Supabase: %s", type(exc).__name__)
 
 
 def load_history_locally() -> tuple[pd.DataFrame, pd.DataFrame]:

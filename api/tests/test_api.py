@@ -9,7 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import repository
-from api.main import app
+from api.main import app, cors_origins
+
+API_KEY = "test-api-key"
+HEADERS = {"X-API-Key": API_KEY}
 
 MATCH = {
     "id": "m1", "league": "E0", "season": "2024-25",
@@ -49,8 +52,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "paper_bets": [],
         "settings": {"min_edge": "0.03", "bankroll": "1000"},
     }
+    monkeypatch.setenv("API_ACCESS_KEY", API_KEY)
     monkeypatch.setattr(repository, "SNAPSHOT_PATH", tmp_path / "snapshot.json")
     monkeypatch.setattr(repository, "HISTORY_PATH", tmp_path / "backtest_picks.json")
+    monkeypatch.setattr(repository, "MARKET_STATUS_PATH", tmp_path / "market_status.json")
     monkeypatch.setattr(repository, "is_available", lambda *a, **k: False)
     (tmp_path / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
     history = {
@@ -103,8 +108,19 @@ def test_value_bets_and_filters(client: TestClient) -> None:
     assert client.get("/markets/status").json()[0]["status"] == "approved"
 
 
+def test_backtest_verdict_file_overrides_snapshot(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status_path = tmp_path / "fresh-market-status.json"
+    status_path.write_text(json.dumps({
+        "1x2": {"market": "1x2", "status": "rejected", "detail": "{}"}
+    }), encoding="utf-8")
+    monkeypatch.setattr(repository, "MARKET_STATUS_PATH", status_path)
+    assert client.get("/markets/status").json()[0]["status"] == "rejected"
+
+
 def test_paper_bets_and_performance(client: TestClient) -> None:
-    response = client.post("/paper-bets", json={
+    response = client.post("/paper-bets", headers=HEADERS, json={
         "match_id": "m1", "market": "1x2", "selection": "home",
         "line": 0, "odds": 2.2, "stake_pct": 0.02,
     })
@@ -112,7 +128,7 @@ def test_paper_bets_and_performance(client: TestClient) -> None:
     bet = response.json()
     assert bet["stake"] == 20.0 and bet["result"] == "pending"
 
-    settled = client.post(f"/paper-bets/{bet['id']}/settle", json={
+    settled = client.post(f"/paper-bets/{bet['id']}/settle", headers=HEADERS, json={
         "result": "won", "profit": 24.0,
     }).json()
     assert settled["result"] == "won"
@@ -123,11 +139,33 @@ def test_paper_bets_and_performance(client: TestClient) -> None:
 
 
 def test_settings_roundtrip(client: TestClient) -> None:
-    response = client.put("/settings", json={"min_edge": "0.05", "bankroll": "2000"})
+    response = client.put("/settings", headers=HEADERS, json={"min_edge": "0.05", "bankroll": "2000"})
     assert response.status_code == 200
-    settings = client.get("/settings").json()["settings"]
+    settings = client.get("/settings", headers=HEADERS).json()["settings"]
     assert settings["min_edge"] == "0.05"
     assert settings["bankroll"] == "2000"
+
+
+def test_owner_actions_require_api_key(client: TestClient) -> None:
+    body = {
+        "match_id": "m1", "market": "1x2", "selection": "home",
+        "line": 0, "odds": 2.2, "stake_pct": 0.02,
+    }
+    assert client.post("/paper-bets", json=body).status_code == 401
+    assert client.post("/paper-bets", headers={"X-API-Key": "wrong"}, json=body).status_code == 401
+    assert client.put("/settings", json={"min_edge": "0.05"}).status_code == 401
+    assert client.get("/settings").status_code == 401
+
+
+def test_cors_origins_are_restricted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    assert cors_origins() == []
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com, http://localhost:3000")
+    assert cors_origins() == ["https://app.example.com", "http://localhost:3000"]
+    monkeypatch.delenv("CORS_ORIGINS")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    assert cors_origins() == ["http://localhost:3000"]
 
 
 def test_history_picks_and_filters(client: TestClient) -> None:

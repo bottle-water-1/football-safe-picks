@@ -59,6 +59,13 @@ def _env_list(key: str, default: str) -> list[str]:
     return [part.strip() for part in os.getenv(key, default).split(",") if part.strip()]
 
 
+def _env_bool(key: str, default: bool) -> bool:
+    value = os.getenv(key)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Config:
     # Value-bet thresholds (section 6 of the spec).
@@ -123,6 +130,30 @@ class Config:
     live_days_ahead: int = _env_int("LIVE_DAYS_AHEAD", 7)
     live_days_back: int = _env_int("LIVE_DAYS_BACK", 2)
 
+    # Safe Picks (V2). Defaults live here; no threshold is hardcoded elsewhere.
+    min_safe_prob: float = _env_float("MIN_SAFE_PROB", 0.80)
+    min_fair_odds: float = _env_float("MIN_FAIR_ODDS", 1.12)
+    odds_margin_buffer: float = _env_float("ODDS_MARGIN_BUFFER", 1.03)
+    picks_per_day: int = _env_int("PICKS_PER_DAY", 3)
+    require_research: bool = _env_bool("REQUIRE_RESEARCH", True)
+    model_weight: float = _env_float("MODEL_WEIGHT", 0.7)
+    market_blend_weight: float = _env_float("MARKET_BLEND_WEIGHT", 0.5)
+    dispute_gap: float = _env_float("DISPUTE_GAP", 0.12)
+    brief_max_matches: int = _env_int("BRIEF_MAX_MATCHES", 6)
+    enable_corners: bool = _env_bool("ENABLE_CORNERS", False)
+    enable_btts: bool = _env_bool("ENABLE_BTTS", False)
+    approval_min_n: int = _env_int("APPROVAL_MIN_N", 300)
+    approval_max_gap: float = _env_float("APPROVAL_MAX_GAP", 0.03)
+    form_matches: int = _env_int("FORM_MATCHES", 6)
+    h2h_matches: int = _env_int("H2H_MATCHES", 8)
+    max_research_adjustment: float = _env_float("MAX_RESEARCH_ADJUSTMENT", 0.20)
+    adj_attacker_high: float = _env_float("ADJ_ATTACKER_HIGH", 0.90)
+    adj_attacker_medium: float = _env_float("ADJ_ATTACKER_MEDIUM", 0.95)
+    adj_defender_high: float = _env_float("ADJ_DEFENDER_HIGH", 1.08)
+    adj_goalkeeper_high: float = _env_float("ADJ_GOALKEEPER_HIGH", 1.10)
+    importance_points: int = _env_int("IMPORTANCE_POINTS", 6)
+    late_season_matchday: int = _env_int("LATE_SEASON_MATCHDAY", 30)
+
     # Service configuration.
     database_url: str = os.getenv("DATABASE_URL", "")
     supabase_url: str = os.getenv("SUPABASE_URL", "")
@@ -132,12 +163,20 @@ class Config:
     odds_api_markets: str = os.getenv("ODDS_API_MARKETS", "h2h,totals,btts,corners")
     log_level: str = os.getenv("LOG_LEVEL", "INFO")
 
+    # Security: env-only, never returned by /settings or exposed to the browser.
+    api_access_key: str = os.getenv("API_ACCESS_KEY", "")
+    cors_origins: tuple[str, ...] = tuple(
+        _env_list("CORS_ORIGINS", "http://localhost:3000")
+    )
+    environment: str = os.getenv("ENVIRONMENT", "development")
+
     def with_overrides(self, overrides: Mapping[str, Any]) -> "Config":
         """Return a copy with validated overrides from the settings table."""
         valid = {f.name for f in fields(self)}
         clean: dict[str, Any] = {}
         for key, value in overrides.items():
-            if key not in valid:
+            # Secrets must stay env-only: never let a DB row rewrite them.
+            if key not in valid or key == "api_access_key":
                 continue
             current = getattr(self, key)
             try:

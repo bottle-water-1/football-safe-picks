@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { useApiData } from "@/hooks/use-api";
-import { apiGet, apiPost, errorMessage } from "@/lib/api";
+import { apiGet, apiPostProtected, errorMessage } from "@/lib/api";
 import {
   formatKickoff,
   formatLine,
@@ -77,7 +77,7 @@ export function ValueBetsClient() {
     setPlacingId(key);
     setNotice(null);
     try {
-      await apiPost<PaperBet>("/paper-bets", {
+      await apiPostProtected<PaperBet>("/paper-bets", {
         match_id: bet.match_id,
         market: bet.market,
         selection: bet.selection,

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useApiData } from "@/hooks/use-api";
-import { apiGet, apiPut, errorMessage } from "@/lib/api";
+import { apiGetProtected, apiPutProtected, errorMessage } from "@/lib/api";
 import type { SettingsResponse } from "@/lib/types";
 import {
   Card,
@@ -28,7 +28,7 @@ const FIELDS: Array<{ key: string; label: string; hint: string }> = [
 
 export function SettingsClient() {
   const { data, loading, error, retry } = useApiData<SettingsResponse>(
-    () => apiGet<SettingsResponse>("/settings"),
+    () => apiGetProtected<SettingsResponse>("/settings"),
     [],
   );
   const [form, setForm] = useState<Record<string, string>>({});
@@ -49,7 +49,7 @@ export function SettingsClient() {
       }
     }
     try {
-      await apiPut<SettingsResponse>("/settings", payload);
+      await apiPutProtected<SettingsResponse>("/settings", payload);
       setMessage({ kind: "ok", text: "Settings saved." });
       retry();
     } catch (saveError) {

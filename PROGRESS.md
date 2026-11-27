@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: Phases 1-7 committed; final verification in progress.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phase 0 complete and committed.
 
 ---
 
@@ -151,9 +151,10 @@ there are no live paper bets to show yet.
   tests; full suite re-run → **33 passed**.
 - Added a **History** screen and `GET /history`. `engine.backtest` now writes a capped, recent sample
   of individual walk-forward picks to `data/processed/backtest_picks.json`, split between validation
-  seasons and the held-out season. The regenerated file contains **2,000 picks** (1,000 validation +
-  1,000 held-out; 656 won, 1,344 lost; 1,439 `1x2` and 561 `ou_goals`), dated 2024-05-12 to
-  2025-05-25. Every row is labelled simulated, with price, model/market estimates, stake, result and
+  seasons and the held-out season. After the Phase 0 bet-count fix, the regenerated file contains
+  **2,000 picks** (1,000 validation + 1,000 held-out; 816 won, 1,184 lost; 1,104 `1x2` and 896
+  `ou_goals`), dated 2024-05-12 to 2025-05-25. Every row is labelled simulated, with price,
+  model/market estimates, stake, result and
   final score. These are replayed decisions, not placed paper bets; endpoint tests cover the filters
   and honest empty fallback.
 - All thresholds live in `engine/config.py`; no threshold is hardcoded in the model/value code.
@@ -166,15 +167,17 @@ full metrics, calibration buckets and holdout results.
 
 | Market | Status | Brier | Log loss | Bookmaker baseline | Bets | ROI | Held-out log loss |
 |---|---|---:|---:|---:|---:|---:|---:|
-| 1x2 | rejected | 0.2015 | 0.5902 | 0.5784 | 76,557 | -9.09% | 0.5893 (baseline 0.5731) |
-| ou_goals | rejected | 0.2467 | 0.6873 | 0.6736 | 24,582 | -5.18% | 0.6855 (baseline 0.6721) |
+| 1x2 | rejected | 0.2015 | 0.5902 | 0.5784 | 3,741 | +3.47% | 0.5893 (baseline 0.5731) |
+| ou_goals | rejected | 0.2467 | 0.6873 | 0.6736 | 3,086 | +3.85% | 0.6855 (baseline 0.6721) |
 | ou_corners | experimental | 0.2333 | 0.6611 | 0.6611 | 0 | n/a | 0.6672 (calibration only) |
 | btts | experimental | 0.2498 | 0.6930 | 0.6930 | 0 | n/a | 0.6962 (calibration only) |
 
-No market is approved. `1x2` and `ou_goals` lose to the bookmaker baseline and have negative ROI,
-so they are rejected. `ou_corners` and `btts` have no bookmaker odds in the source CSVs, so they are
+No market is approved. `1x2` and `ou_goals` lose to the bookmaker baseline on log loss and fail the
+calibration gate, so they remain rejected even after the bet-count fix made their hypothetical ROI
+positive. `ou_corners` and `btts` have no bookmaker odds in the source CSVs, so they are
 calibration-only experiments with no ROI claims and no value bets. This is a valid result, not a
-failed build.
+failed build. The bet counts above are now deduplicated to one entry per match/selection at the
+chosen price; the old inflated counts (76,557 / 24,582) were a bookmaker-grouping bug.
 
 ## What is blocked / what the owner must do next
 
@@ -186,5 +189,39 @@ failed build.
 3. Verify the hosted daily job once GitHub secrets exist, then deploy the API and `web/` build.
 4. Optional: set `RUN_BACKTEST=true` as a repository variable to refresh verdicts monthly in CI.
 5. Keep treating BTTS/corners and any `experimental`/`rejected` market as non-betting markets.
+
+---
+
+## V2 Phase 0 — Hardening
+
+**Built:** `SPEC_V2.md` adopted as the authoritative pivot spec. `api/security.py` now requires
+`X-API-Key` from `API_ACCESS_KEY` on every POST/PUT/PATCH/DELETE and on `/settings` (read and write);
+CORS defaults to `http://localhost:3000` and ignores `*` in production. The Next app routes owner-only
+actions through `app/api/server/[...path]/route.ts`, which adds the key server-side so the browser
+never holds it. The daily workflow YAML now supplies Supabase and provider secrets to the import and
+backtest steps as well as `run_daily`. `engine/backtest.py` labels held-out verdicts with the final
+market verdict, and counts a bet only once per match/selection at the chosen bookmaker price.
+All V2 config defaults from `SPEC_V2.md` §13 live in `engine/config.py`; `api_access_key` is excluded
+from settings overrides and API responses. The backtest now always refreshes the local verdict file
+even when Supabase is available, and `api/repository.py` treats that file as the verdict source of
+truth over an older embedded copy in `snapshot.json`.
+
+**Checks:**
+- `python -m pytest api/tests/test_api.py -q` → **8 passed** (401 without key, 401 with wrong key,
+  settings read/write protection, restricted CORS helper, fresh verdict file override).
+- `python -m pytest engine/tests/test_backtest.py -q` → **6 passed** (held-out label sync,
+  one-count-per-selection at the best price, local verdict refresh with Supabase present).
+- Targeted combined run → **14 passed**. Full `python -m pytest engine/tests api/tests -q` →
+  **39 passed** (first attempt timed out beside the CPU-heavy regeneration; re-run cleanly).
+- `npm.cmd run build` → **PASS** (10 routes, including the server-side key proxy);
+  `npx.cmd tsc --noEmit` → **PASS**.
+- Full `python -m engine.backtest` regeneration: **PASS**. The real run wrote deduplicated counts
+  (`1x2` 3,741 bets, `ou_goals` 3,086), and the stored `market_status` now has `rejected` held-out
+  labels for both rejected markets and `experimental` for the calibration-only markets. Because that
+  process began before the local-file refresh fix, `data/processed/market_status.json` was rebuilt
+  from the real Supabase rows after the run; no metrics were edited by hand.
+- Regenerated history sample: **2,000 picks** (816 won, 1,184 lost; 1,104 `1x2`, 896 `ou_goals`).
+
+**Result: PASS.** Phase 0 is complete; Phase 1 can start.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.

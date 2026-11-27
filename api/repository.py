@@ -20,6 +20,7 @@ log = get_logger(__name__)
 
 SNAPSHOT_PATH = PROCESSED_DIR / "snapshot.json"
 HISTORY_PATH = PROCESSED_DIR / "backtest_picks.json"
+MARKET_STATUS_PATH = PROCESSED_DIR / "market_status.json"
 _LOCK = threading.Lock()
 
 
@@ -54,16 +55,33 @@ def _db_snapshot() -> dict[str, Any] | None:
         return None
 
 
+def load_market_status() -> dict[str, Any] | None:
+    if MARKET_STATUS_PATH.exists():
+        try:
+            data = json.loads(MARKET_STATUS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception as exc:
+            log.warning("Market status file unreadable: %s", type(exc).__name__)
+    return None
+
+
 def load_snapshot() -> dict[str, Any]:
+    snapshot: dict[str, Any] | None = None
     if SNAPSHOT_PATH.exists():
         try:
             data = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                return data
+                snapshot = data
         except Exception as exc:
             log.warning("Snapshot file unreadable: %s", type(exc).__name__)
-    snapshot = _db_snapshot()
-    return snapshot or empty_snapshot()
+    snapshot = snapshot or _db_snapshot() or empty_snapshot()
+    # The backtest owns verdicts, so its dedicated file wins over the copy
+    # embedded in a daily snapshot generated before the latest backtest.
+    statuses = load_market_status()
+    if statuses is not None:
+        snapshot["market_status"] = statuses
+    return snapshot
 
 
 def empty_history() -> dict[str, Any]:

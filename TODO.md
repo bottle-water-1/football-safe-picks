@@ -46,3 +46,22 @@ Honest blockers are recorded in `PROGRESS.md`; local fixtures/mocks were used wh
 - [x] **Final** — PROGRESS.md summary, README setup steps, git history (one commit per passing phase)
   - [x] Corrected holdout season, full backtest rerun and regenerated live snapshot
   - [x] Clarified that the value-bet date filter searches only the current snapshot (8 competitions)
+
+## Safe Picks Analyst (SPEC_V2.md)
+
+- [x] **V2 Phase 0 — Hardening**
+  - [x] `API_ACCESS_KEY` required on POST/PUT/PATCH/DELETE and `/settings`
+  - [x] Server-side Next proxy adds the key; browser never sees it
+  - [x] CORS restricted to configured origins; wildcard ignored in production
+  - [x] GitHub Actions import/backtest steps receive Supabase secrets
+  - [x] Held-out verdict can no longer claim `approved` for a rejected market
+  - [x] Backtest counts each match-selection once at the best available price
+  - [x] Auth, CORS, label and count regression tests + full checks recorded
+- [ ] **V2 Phase 1 — Features**
+- [ ] **V2 Phase 2 — Safe markets, anchoring and calibration**
+- [ ] **V2 Phase 3 — Safe backtest and market approval**
+- [ ] **V2 Phase 4 — Research notes**
+- [ ] **V2 Phase 5 — Picker and explanations**
+- [ ] **V2 Phase 6 — API**
+- [ ] **V2 Phase 7 — Frontend**
+- [ ] **V2 Phase 8 — Daily automation and tracking**

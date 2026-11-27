@@ -1,4 +1,8 @@
-# Football Value Bet Finder
+# Football Value Bet Finder → Safe Picks Analyst
+
+The app is being pivoted to **Safe Picks Analyst** per `SPEC_V2.md`: a daily match analyst that shows
+2–3 high-probability picks with probabilities, fair odds, reasons, risks and manual research notes.
+The V1 value-bet finder stays available but is no longer the goal of the product.
 
 A phone-first app that estimates football match probabilities and ranks **value bets** by edge.
 It never promises "sure" bets: when nothing passes the rules, the home screen says there are
@@ -64,9 +68,13 @@ Fill in `.env` (never commit it):
 
 - `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_ANON_KEY`, `DATABASE_URL`
 - `API_FOOTBALL_KEY`, `ODDS_API_KEY`
+- `API_ACCESS_KEY`: shared secret required by every write endpoint and by `/settings`.
+  Set the same value for the Python backend and the Next server. Leave it blank to keep writes blocked.
+- `CORS_ORIGINS`: comma-separated real frontend origins. `*` is ignored in production.
 - Optional tuning: `MIN_EDGE`, `MIN_EV`, `KELLY_FRACTION`, `MAX_STAKE_PCT`, `BANKROLL`,
   `ODDS_API_SPORTS`, `API_FOOTBALL_LEAGUES`, `LIVE_DAYS_AHEAD`, `LIVE_DAYS_BACK`,
-  `HISTORY_PICK_LIMIT`
+  `HISTORY_PICK_LIMIT`, and the `MIN_SAFE_PROB`/`PICKS_PER_DAY`/`REQUIRE_RESEARCH` V2 settings in
+  `.env.example`.
 
 ### 2. Supabase schema (one manual owner step)
 
@@ -102,6 +110,13 @@ npm.cmd run dev
 
 On Windows, use `npm.cmd` / `npx.cmd`; the plain `npm` PowerShell shim can be blocked by policy.
 
+### Owner-only actions
+
+The browser never receives `API_ACCESS_KEY`. Settings saves and paper-bet writes go through
+`/api/server/...` in Next, which adds `X-API-Key` on the server before calling FastAPI. Requests
+without the key return `401`; a missing key in either process returns `503`/a clear UI error rather
+than silently allowing writes.
+
 ## Tests
 
 ```bash
@@ -116,7 +131,8 @@ no test spends quota.
 ## Automation
 
 - `.github/workflows/daily_update.yml` runs twice daily: cached CSV refresh, import, optional
-  honest backtest (set repository variable `RUN_BACKTEST=true`), then `run_daily`.
+  honest backtest (set repository variable `RUN_BACKTEST=true`), then `run_daily`. All steps receive
+  the Supabase and data-provider secrets from repository secrets.
 - `.github/workflows/keepalive.yml` pings Supabase every three days.
 - Add the same keys as GitHub Actions secrets. Secrets are never committed.
 

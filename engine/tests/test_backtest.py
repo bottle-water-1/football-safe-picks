@@ -8,9 +8,16 @@ from pathlib import Path
 import pandas as pd
 
 from engine import backtest
-from engine.backtest import _season_start_year, save_backtest_picks
+from engine.backtest import (
+    _build_records,
+    _season_start_year,
+    save_backtest_picks,
+    save_market_status,
+    sync_holdout_status,
+)
 from engine.config import Config
-from engine.evaluate import EvaluationRecord, decide_status
+from engine.evaluate import EvaluationRecord, decide_status, market_metrics
+from engine.value import ValueBet
 
 
 def test_season_start_year_accepts_both_label_formats() -> None:
@@ -33,6 +40,75 @@ def test_holdout_log_loss_can_downgrade_a_verdict() -> None:
     }
     assert decide_status(base) == "approved"
     assert decide_status({**base, "holdout": {"log_loss": 0.80}}) == "experimental"
+
+
+def test_holdout_label_never_claims_approval_for_rejected_market() -> None:
+    metrics = {
+        "1x2": {
+            "status": "rejected",
+            "holdout": {"status": "approved", "log_loss": 0.80},
+        }
+    }
+    sync_holdout_status(metrics)
+    assert metrics["1x2"]["holdout"]["status"] == "rejected"
+
+
+def test_market_status_file_is_refreshed_even_with_supabase(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(backtest, "PROCESSED_DIR", tmp_path)
+    monkeypatch.setattr(backtest, "is_available", lambda *a, **k: True)
+    monkeypatch.setattr(
+        backtest, "db", lambda *a, **k: type("DB", (), {"insert": lambda *a, **k: None})()
+    )
+    metrics = {
+        "1x2": {
+            "status": "rejected",
+            "brier": 0.2,
+            "log_loss": 0.59,
+            "baseline_log_loss": 0.58,
+            "roi": -0.09,
+            "n_bets": 1,
+            "holdout": {"status": "rejected", "log_loss": 0.60},
+        }
+    }
+
+    save_market_status(metrics)
+
+    saved = json.loads((tmp_path / "market_status.json").read_text(encoding="utf-8"))
+    detail = json.loads(saved["1x2"]["detail"])
+    assert saved["1x2"]["status"] == "rejected"
+    assert detail["holdout"]["status"] == "rejected"
+
+
+def test_bet_count_uses_one_best_price_per_match_selection() -> None:
+    matches = pd.DataFrame([
+        {"match_key": "E0|2024|1", "home_goals": 2, "away_goals": 1}
+    ])
+    odds = pd.DataFrame([
+        {"match_key": "E0|2024|1", "bookmaker": "Lower", "market": "1x2",
+         "selection": "home", "line": 0.0, "odds": 2.0, "is_closing": False},
+        {"match_key": "E0|2024|1", "bookmaker": "Better", "market": "1x2",
+         "selection": "home", "line": 0.0, "odds": 2.2, "is_closing": False},
+        {"match_key": "E0|2024|1", "bookmaker": "Better", "market": "1x2",
+         "selection": "draw", "line": 0.0, "odds": 3.4, "is_closing": False},
+        {"match_key": "E0|2024|1", "bookmaker": "Better", "market": "1x2",
+         "selection": "away", "line": 0.0, "odds": 3.5, "is_closing": False},
+    ])
+    predictions = {"E0|2024|1": {"1x2": {"home": 0.55, "draw": 0.25, "away": 0.20}}}
+    bets = [
+        ValueBet(
+            match_id="E0|2024|1", market="1x2", selection="home", line=0.0,
+            bookmaker="Better", odds=2.2, model_prob=0.55, market_prob=0.45,
+            edge=0.10, ev=0.21, suggested_stake_pct=0.02,
+        )
+    ]
+
+    records = _build_records(matches, odds, predictions, bets)
+    flagged = [row for row in records["1x2"] if row.bet]
+    assert len(flagged) == 1
+    assert flagged[0].bookmaker == "Better"
+    assert market_metrics(records["1x2"], "approved")["n_bets"] == 1
 
 
 def test_backtest_picks_sample_is_labelled_and_split(
