@@ -57,7 +57,8 @@ class RestDB:
 
         self._service_key = os.getenv("SUPABASE_SERVICE_KEY", "")
         self._anon_key = os.getenv("SUPABASE_ANON_KEY", "")
-        self._client = httpx.Client(timeout=30.0)
+        # Calibration tables are multi-megabyte JSON payloads; 30s was too short.
+        self._client = httpx.Client(timeout=120.0)
 
     @property
     def _headers(self) -> dict[str, str]:

@@ -865,9 +865,12 @@ def save_results(report: Mapping[str, Any], config: Config | None = None) -> str
                 }, default=str),
             })
         connection = db(cfg)
-        connection.insert(
-            "calibration_tables", calibration_rows, upsert=True, on_conflict="market,version"
-        )
+        # One table per request: the five calibration payloads total ~12 MB and
+        # a single PostgREST insert times out even with a long client timeout.
+        for row in calibration_rows:
+            connection.insert(
+                "calibration_tables", [row], upsert=True, on_conflict="market,version"
+            )
         connection.insert("market_status", status_rows, upsert=True, on_conflict="market")
         log.info("Saved %d calibration tables and %d market verdicts to Supabase",
                  len(calibration_rows), len(status_rows))

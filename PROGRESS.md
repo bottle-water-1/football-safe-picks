@@ -577,3 +577,21 @@ configured, so nothing was pushed. No pick is described as sure, guaranteed or a
 3. Verify one hosted daily run, then deploy the API and `web/` build.
 4. Use the daily brief → paste Claude JSON → enter bookmaker price → play or skip workflow; settle
    manually only when the hosted result feed cannot resolve a pick.
+
+---
+
+## Local setup verification and Supabase mirror fix
+
+**Done:** Applied the current `sql/schema.sql` through the working `DATABASE_URL`; verified the three
+missing V2 tables, their columns and three `anon_read` policies. Generated an `API_ACCESS_KEY`, wrote
+the same value to the gitignored root `.env` and `web/.env.local`, and set `CORS_ORIGINS` for
+localhost. `/settings` now returns 401 without the key and 200 with it; Supabase REST returns 200
+for `safe_picks`, `calibration_tables` and `research_notes`. `npx.cmd tsc --noEmit` and
+`npm.cmd run build` both passed with the new env file (13 static pages).
+
+**Fixed:** A real Supabase write timeout was found while mirroring calibration data. The five
+calibration tables total about 12 MB; one PostgREST insert of all rows repeatedly hit `WriteTimeout`.
+`engine/safe_backtest.py` now inserts one calibration table per request, and `engine/db.py` uses a
+120-second HTTP client timeout. Full `python -m pytest engine/tests api/tests -p no:warnings
+--tb=short` → **90 passed** after the fix. GitHub secrets, a remote and hosted Actions verification
+remain owner-side; no key values were printed or committed.
