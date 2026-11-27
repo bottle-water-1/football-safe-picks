@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phase 0 and Phase 1 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-2 complete and committed.
 
 ---
 
@@ -258,8 +258,45 @@ inputs, matching the spec's honesty rule.
     Aston Villa 66, Nottingham Forest 65; Southampton 12 at the bottom.
 - `python -m pytest engine/tests/test_data.py -q` → **4 passed** (nullable raw columns parsed and
   missing values tolerated).
-- Full `python -m pytest engine/tests api/tests -q` → **48 passed**.
+- Full `python -m pytest engine/tests api/tests -q` → **44 passed** (corrected from an initial
+  miscount; 39 Phase 0 tests + 5 new feature tests).
 
-**Result: PASS.** Phase 1 is implemented and verified; no phase 2 code has been started yet.
+**Result: PASS.** Phase 1 is implemented and verified; no phase 2 code had been started at that point.
+
+---
+
+## V2 Phase 2 — Safe markets, anchoring and calibration
+
+**Built:** `engine/analysis/safe_markets.py` derives every enabled safe selection from one
+`GoalGrid`: singles, double chance (`1X/12/X2`), draw-no-bet, selected totals and team goals, with
+BTTS available only behind the existing config flag. Complementary selections are generated from
+the same anchored singles (or as explicit complements), so `1X + 2`, `12 + X`, `X2 + 1`, each
+over/under pair and each DNB pair always sum to 1. Raw probabilities blend the grid with empirical
+rates from Phase 1 features (`MODEL_WEIGHT`), then anchor in log-odds space to margin-removed
+bookmaker probabilities (`MARKET_BLEND_WEIGHT`) or shrink toward league base rates computed from
+strictly prior matches when no odds exist. Large model/market disagreements set `disputed` using
+`DISPUTE_GAP`.
+
+`engine/analysis/calibration.py` fits monotonic isotonic (or optional Platt) calibration **per
+market** from walk-forward validation rows only. Holdout and in-sample rows are explicitly ignored
+and reported; `calibrate_probabilities()` refuses to return an uncalibrated probability, so nothing
+can be ranked before calibration. Tables carry a deterministic version and serialize to JSON for
+the Phase 3 database. New thresholds (safe market list/lines, shrink weight, calibration method,
+minimum sample, clip range and OOS split names) are in `engine/config.py`.
+
+**Checks:**
+- `python -m pytest engine/tests/test_safe_markets.py -q` → **7 passed**: grid complement sums;
+  anchored probabilities still sum correctly; full-weight market anchoring and the dispute flag;
+  base-rate shrinkage without odds; empirical blending with known 0.75 rate; league base rates
+  ignore a future 99-0 match; uncalibrated probabilities raise before ranking.
+- `python -m pytest engine/tests/test_calibration.py -q` → **3 passed**: flipping holdout and
+  in-sample outcomes leaves the fitted table and version unchanged, while changing an OOS outcome
+  changes both; an overconfident 0.80 forecast with 60% actual hits calibrates to about 0.60;
+  calibration is monotonic and refuses fewer than the configured OOS sample.
+- Targeted Phase 1 + Phase 2 run → **15 passed**.
+- Full `python -m pytest engine/tests api/tests -q` → **54 passed**.
+
+**Result: PASS.** Phase 2 is implemented and verified; market approval and the safe backtest are
+not done yet, so the app must still say no market is approved for safe picks.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.

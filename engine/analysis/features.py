@@ -1,6 +1,6 @@
 """Match features computed from finished CSV matches only.
 
-Every feature goes through :func:`_prior`, which enforces a strict
+Every feature goes through :func:`prior_matches`, which enforces a strict
 ``kickoff < as_of`` cutoff. A match being predicted can never see its own
 result, and later results can never leak backwards. Each feature returns a
 :class:`FeatureValue` carrying its sample size so thin data lowers safety
@@ -68,7 +68,7 @@ def _numeric(frame: pd.DataFrame, column: str) -> pd.Series:
     return pd.to_numeric(frame[column], errors="coerce")
 
 
-def _prior(history: pd.DataFrame, as_of: Any) -> pd.DataFrame:
+def prior_matches(history: pd.DataFrame, as_of: Any) -> pd.DataFrame:
     """Finished matches strictly before ``as_of``, oldest first.
 
     This is the single gate every feature uses. Naive timestamps are treated
@@ -129,7 +129,7 @@ def recent_form(
     if side not in {"all", "home", "away"}:
         raise ValueError(f"venue must be all/home/away, got {venue!r}")
 
-    prior = _prior(history, as_of)
+    prior = prior_matches(history, as_of)
     mask = _team_mask(prior, team)
     if side == "home":
         mask &= prior["home_team"].eq(team)
@@ -193,7 +193,7 @@ def head_to_head(
 ) -> FeatureValue:
     """Last ``h2h_matches`` meetings, always from ``home``'s perspective."""
     cfg = config or CONFIG
-    prior = _prior(history, as_of)
+    prior = prior_matches(history, as_of)
     meetings = (
         prior["home_team"].eq(home) & prior["away_team"].eq(away)
     ) | (
@@ -241,7 +241,7 @@ def head_to_head(
 def goal_profile(history: pd.DataFrame, team: str, as_of: Any, config: Config | None = None) -> FeatureValue:
     """Goal pattern rates for ``team``; first-half data is optional."""
     cfg = config or CONFIG
-    prior = _prior(history, as_of)
+    prior = prior_matches(history, as_of)
     selected = prior.loc[_team_mask(prior, team)]
     if selected.empty:
         return _unknown(
@@ -297,7 +297,7 @@ def referee_history(
              "reds_per_match": None, "bias": {"status": "unknown"}, "drives_goal_markets": False}
         )
 
-    prior = _prior(history, as_of)
+    prior = prior_matches(history, as_of)
     if prior.empty or "referee" not in prior.columns:
         missing = () if "referee" in prior.columns else ("referee",)
         return _unknown(
@@ -349,7 +349,7 @@ def referee_history(
 
 def standings(history: pd.DataFrame, league: Any, season: Any, as_of: Any) -> list[StandingsRow]:
     """Rebuild a league table from finished matches strictly before ``as_of``."""
-    prior = _prior(history, as_of)
+    prior = prior_matches(history, as_of)
     if prior.empty or not {"league_code", "season"}.issubset(prior.columns):
         return []
     wanted_league = str(league)
@@ -463,7 +463,7 @@ def importance(
     if cutoff is None or history is None:
         congestion: dict[str, Any] = {"status": "unknown", "matches": congestion_matches}
     else:
-        prior = _prior(history, cutoff)
+        prior = prior_matches(history, cutoff)
         window_start = cutoff - pd.Timedelta(days=int(cfg.congestion_days))
         recent = prior.loc[prior["kickoff"] >= window_start]
         for team in teams:

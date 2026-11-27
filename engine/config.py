@@ -162,6 +162,25 @@ class Config:
     high_scoring_goals: int = _env_int("HIGH_SCORING_GOALS", 4)
     referee_bias_min_n: int = _env_int("REFEREE_BIAS_MIN_N", 30)
 
+    # Safe-market probabilities and calibration (Phase 2).
+    safe_markets: tuple[str, ...] = tuple(
+        _env_list("SAFE_MARKETS", "singles,double_chance,dnb,totals,team_goals")
+    )
+    safe_goals_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("SAFE_GOALS_LINES", "1.5,2.5")
+    )
+    safe_team_goals_lines: tuple[float, ...] = tuple(
+        float(x) for x in _env_list("SAFE_TEAM_GOALS_LINES", "0.5")
+    )
+    base_rate_shrink: float = _env_float("BASE_RATE_SHRINK", 0.30)
+    calibration_method: str = os.getenv("CALIBRATION_METHOD", "isotonic")
+    calibration_min_n: int = _env_int("CALIBRATION_MIN_N", 30)
+    calibration_y_min: float = _env_float("CALIBRATION_Y_MIN", 0.01)
+    calibration_y_max: float = _env_float("CALIBRATION_Y_MAX", 0.99)
+    calibration_oos_splits: tuple[str, ...] = tuple(
+        _env_list("CALIBRATION_OOS_SPLITS", "validation,walk_forward")
+    )
+
     # Service configuration.
     database_url: str = os.getenv("DATABASE_URL", "")
     supabase_url: str = os.getenv("SUPABASE_URL", "")
