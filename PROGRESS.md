@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-4 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-5 complete and committed.
 
 ---
 
@@ -400,5 +400,41 @@ rotation, tactics, motivation, unusual context), instructions to use the web, ci
 
 **Result: PASS.** The manual research loop is ready for the picker/API work; no research is
 invented and no pick is presented as guaranteed.
+
+---
+
+## V2 Phase 5 — Picker and explanations
+
+**Built:** `engine/picker.py` turns calibrated safe-market probabilities into the daily list.
+Each (fixture, market) must pass the calibrated-probability gate (`MIN_SAFE_PROB`), market
+approval, fair odds (`MIN_FAIR_ODDS`) and `MIN_PICK_SAMPLE_SIZE`; uncalibrated rows are skipped
+ outright. The best-scoring selection per match wins, so correlated picks from one match never
+ appear together. The slate is ranked by safety score with a league-diversity preference when
+ scores are within `DIVERSITY_SCORE_TOLERANCE`, capped by `PICKS_PER_DAY` (2–3 from config), and
+ returns the explicit **"No safe pick today"** state when nothing qualifies. Every pick keeps its
+ raw and calibrated probabilities, penalties, fair odds, stage, reasons, risks, model/calibration
+ versions and creation time. `evaluate_user_odds()` compares the owner's typed price with
+ `fair_odds x ODDS_MARGIN_BUFFER` and returns `worth_it`, implied probability, the difference from
+ our probability, and the exact "Price too low..." message. `accumulator_probability()` and
+ `reality_check()` show the combined hit rate, each pick's loss rate ("1 in N"), the correlation
+ warning that singles are safer, and the bookmaker-margin warning.
+
+`engine/explain.py` produces 3–6 rule-based reasons and 1–3 risks from real feature values
+(recent form, head-to-head, goal profile, referee context, rebuilt standings, importance flags)
+and always quotes the sample size next to a statistic. Referee facts stay context-only. Added
+`MIN_PICKS_PER_DAY`/`MAX_PICKS_PER_DAY` to `engine/config.py` so the daily-list range is not
+hardcoded.
+
+**Checks:**
+- `python -m pytest engine/tests/test_picker.py -q -p no:warnings` → **8 passed**: one pick per
+  match keeps the best selection; all four eligibility gates reject independently; empty slate
+  gives "No safe pick today"; fair odds are exactly `1 / probability`; worth-it/too-low/invalid
+  odds messages and differences; accumulator product and reality-check lines; diversity prefers a
+  second league when scores are close; reasons quote `n=6` and real form counts with 3–6 reasons
+  and 1–3 risks.
+- Full `python -m pytest engine/tests api/tests -q -p no:warnings` → **79 passed**.
+
+**Result: PASS.** The picker is honest about thresholds and correlation; no pick is described as
+sure or guaranteed, and no bet is placed automatically.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.

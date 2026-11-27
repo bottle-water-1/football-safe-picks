@@ -135,6 +135,8 @@ class Config:
     min_fair_odds: float = _env_float("MIN_FAIR_ODDS", 1.12)
     odds_margin_buffer: float = _env_float("ODDS_MARGIN_BUFFER", 1.03)
     picks_per_day: int = _env_int("PICKS_PER_DAY", 3)
+    min_picks_per_day: int = _env_int("MIN_PICKS_PER_DAY", 2)
+    max_picks_per_day: int = _env_int("MAX_PICKS_PER_DAY", 3)
     require_research: bool = _env_bool("REQUIRE_RESEARCH", True)
     model_weight: float = _env_float("MODEL_WEIGHT", 0.7)
     market_blend_weight: float = _env_float("MARKET_BLEND_WEIGHT", 0.5)

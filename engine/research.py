@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -559,6 +559,10 @@ class ResearchablePick:
     volatility_penalty: float = 0.0
     sample_size: int = 0
     disputed: bool = False
+    penalties: Mapping[str, float] = field(default_factory=dict)
+    model_version: str = field(default_factory=lambda: CONFIG.model_version)
+    calibration_version: str = ""
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     reasons: tuple[str, ...] = ()
     risks: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
@@ -579,6 +583,8 @@ class ResearchablePick:
             "reasons": list(self.reasons), "risks": list(self.risks),
             "warnings": list(self.warnings),
             "sample_size": int(self.sample_size), "disputed": self.disputed,
+            "penalties": dict(self.penalties), "model_version": self.model_version,
+            "calibration_version": self.calibration_version, "created_at": self.created_at,
         }
 
 
@@ -659,6 +665,7 @@ def apply_research_note(
         research_penalty=adjustment.research_penalty,
         sample_size=row.sample_size,
         disputed=row.disputed,
+        penalties={**pick.penalties, "research": adjustment.research_penalty},
         reasons=pick.reasons + adjustment.reasons,
         risks=pick.risks + adjustment.warnings,
         warnings=pick.warnings + adjustment.warnings,
