@@ -8,7 +8,7 @@ counts. Nothing here lowers a threshold to fill the daily list.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Protocol, Sequence
 
 from engine.analysis.features import FeatureValue
 from engine.analysis.safe_markets import (
@@ -22,6 +22,13 @@ from engine.data.clean import normalize_key
 from engine.explain import build_explanation
 from engine.models.goal_model import GoalGrid
 from engine.research import MatchRef, ResearchablePick
+
+
+class PricedPick(Protocol):
+    """Only the two numbers needed to judge an owner-entered price."""
+
+    fair_odds: float
+    calibrated_prob: float
 
 
 @dataclass(frozen=True)
@@ -115,7 +122,7 @@ def reality_check(picks: Sequence[ResearchablePick]) -> dict[str, Any]:
 
 
 def evaluate_user_odds(
-    pick: ResearchablePick, user_odds: float, config: Config | None = None
+    pick: PricedPick, user_odds: float, config: Config | None = None
 ) -> OddsVerdict:
     """Compare the owner's bookmaker price with fair odds plus the buffer."""
     cfg = config or CONFIG

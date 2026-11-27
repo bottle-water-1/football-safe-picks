@@ -9,7 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api.routes import (
-    fixtures, health, history, markets, paper_bets, performance, settings, value_bets,
+    fixtures, health, history, markets, paper_bets, performance, safe_picks, settings,
+    value_bets,
 )
 from api.security import api_key_is_valid, configured_api_key, requires_api_key
 
@@ -33,7 +34,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["X-API-Key", "Content-Type"],
 )
 
@@ -57,6 +58,6 @@ async def protect_owner_actions(request: Request, call_next):
 
 for router in (
     health.router, fixtures.router, value_bets.router, history.router, markets.router,
-    paper_bets.router, performance.router, settings.router,
+    paper_bets.router, performance.router, safe_picks.router, settings.router,
 ):
     app.include_router(router)

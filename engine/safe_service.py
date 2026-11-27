@@ -1,0 +1,314 @@
+"""Build Safe Picks from the live snapshot, local history and backtest verdicts.
+
+The service is shared by the API and the daily job. It never uses a match's own
+result: the goal model and all features are fitted strictly before kickoff.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any, Mapping, Sequence
+
+import pandas as pd
+
+from engine.analysis.calibration import CalibrationPoint, CalibrationTable
+from engine.analysis.features import build_features
+from engine.analysis.safe_markets import (
+    calibrate_probabilities,
+    league_base_rates,
+    market_probabilities,
+)
+from engine.backtest import load_history_locally
+from engine.brief import build_research_brief
+from engine.config import PROCESSED_DIR, Config
+from engine.data.clean import TeamNormalizer
+from engine.logging_config import get_logger
+from engine.models.goal_model import GoalModel
+from engine.picker import DailyPicks, PickCandidate, pick_daily
+from engine.research import MatchRef
+
+log = get_logger(__name__)
+
+SAFE_BACKTEST_PATH = PROCESSED_DIR / "safe_backtest.json"
+ODDS_KEYS = {"home": "1", "draw": "X", "away": "2"}
+
+
+def load_safe_report() -> dict[str, Any]:
+    if not SAFE_BACKTEST_PATH.exists():
+        return {}
+    try:
+        data = json.loads(SAFE_BACKTEST_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as exc:
+        log.warning("Safe backtest report unreadable: %s", type(exc).__name__)
+        return {}
+
+
+def calibration_tables(report: Mapping[str, Any] | None = None) -> dict[str, CalibrationTable]:
+    raw = (report or load_safe_report()).get("calibration_tables") or {}
+    tables: dict[str, CalibrationTable] = {}
+    for market, payload in raw.items():
+        if not isinstance(payload, Mapping):
+            continue
+        points = tuple(
+            CalibrationPoint(
+                probability=float(point["probability"]),
+                calibrated=float(point["calibrated"]),
+                n=int(point.get("n", 0)),
+            )
+            for point in payload.get("points", [])
+            if isinstance(point, Mapping)
+        )
+        if points:
+            tables[str(market)] = CalibrationTable(
+                market=str(market), version=str(payload.get("version", "")),
+                method=str(payload.get("method", "")),
+                fit_on=str(payload.get("fit_on", "")),
+                n_samples=int(payload.get("n_samples", 0)), points=points,
+            )
+    return tables
+
+
+def approved_markets(report: Mapping[str, Any] | None = None) -> dict[str, bool]:
+    source = report or load_safe_report()
+    rows = source.get("markets") or {}
+    approvals: dict[str, bool] = {}
+    for market, payload in rows.items():
+        if isinstance(payload, Mapping):
+            approvals[str(market)] = bool(
+                payload.get("approved_for_picks", payload.get("status") == "approved")
+            )
+    for market, value in (source.get("approvals") or {}).items():
+        if isinstance(value, Mapping):
+            approvals[str(market)] = bool(
+                value.get("approved_for_picks", value.get("status") == "approved")
+            )
+        else:
+            approvals[str(market)] = bool(value)
+    return approvals
+
+
+def _utc(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _matches_for_date(snapshot: Mapping[str, Any], date: str | None) -> list[dict[str, Any]]:
+    matches = [dict(row) for row in snapshot.get("matches", []) if isinstance(row, Mapping)]
+    if date:
+        return [row for row in matches if str(row.get("kickoff", "")).startswith(date)]
+    today = datetime.now(timezone.utc).date().isoformat()
+    for target in (today,):
+        selected = [row for row in matches if str(row.get("kickoff", "")).startswith(target)]
+        if selected:
+            return selected
+    kicks = [_utc(row.get("kickoff")) for row in matches]
+    latest = max((value for value in kicks if value is not None), default=None)
+    if latest is None:
+        return matches[:20]
+    day = latest.date().isoformat()
+    return [row for row in matches if str(row.get("kickoff", "")).startswith(day)]
+
+
+def snapshot_date(snapshot: Mapping[str, Any] | None) -> str:
+    """The date of the relevant snapshot day (today, else the latest available)."""
+    from api.repository import load_snapshot
+
+    matches = _matches_for_date(snapshot or load_snapshot(), None)
+    if matches:
+        return str(matches[0].get("kickoff", ""))[:10]
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _fit_as_of(matches: Sequence[Mapping[str, Any]]) -> pd.Timestamp:
+    now = datetime.now(timezone.utc)
+    kicks = [_utc(row.get("kickoff")) for row in matches]
+    valid = [value for value in kicks if value is not None]
+    # Future fixtures: fit right now. Historical demo: just after the last kickoff.
+    chosen = now if any(value >= now for value in valid) else (
+        max(valid) + timedelta(seconds=1) if valid else now
+    )
+    return pd.Timestamp(chosen)
+
+
+def _odds_map(match_id: Any, snapshot: Mapping[str, Any]) -> dict[str, float]:
+    best: dict[str, float] = {}
+    for row in snapshot.get("odds", []):
+        if not isinstance(row, Mapping) or str(row.get("match_id")) != str(match_id):
+            continue
+        if row.get("is_closing"):
+            continue
+        market = str(row.get("market", ""))
+        selection = str(row.get("selection", ""))
+        key = ODDS_KEYS.get(selection) if market == "1x2" else (
+            selection if market == "ou_goals" else ""
+        )
+        if not key:
+            continue
+        try:
+            odds = float(row.get("odds"))
+        except (TypeError, ValueError):
+            continue
+        if odds > 1.0 and (key not in best or odds > best[key]):
+            best[key] = odds
+    return best
+
+
+def build_candidates(
+    date: str | None,
+    snapshot: Mapping[str, Any] | None = None,
+    config: Config | None = None,
+) -> list[PickCandidate]:
+    """One calibrated candidate per fixture with enough prior history."""
+    from api.repository import load_snapshot
+
+    cfg = config
+    snapshot = snapshot or load_snapshot()
+    matches = _matches_for_date(snapshot, date)
+    if not matches:
+        return []
+    report = load_safe_report()
+    tables = calibration_tables(report)
+    if not tables:
+        log.warning("No safe calibration tables; refusing to rank uncalibrated probabilities")
+        return []
+    history, _ = load_history_locally()
+    if history.empty:
+        return []
+    as_of = _fit_as_of(matches)
+    try:
+        model = GoalModel(cfg).fit(history, as_of)
+    except (ValueError, RuntimeError, KeyError) as exc:
+        log.warning("Safe picks goal model not fitted: %s", exc)
+        return []
+    approvals = approved_markets(report)
+    version = ""
+    for row in (report.get("markets") or {}).values():
+        if isinstance(row, Mapping) and row.get("calibration_version"):
+            version = str(row["calibration_version"])
+            break
+    normalizer = TeamNormalizer(warn=False)
+    base_cache: dict[str, dict[str, float]] = {}
+    candidates: list[PickCandidate] = []
+    for match in matches:
+        home = normalizer.normalize(match.get("home_team", ""))
+        away = normalizer.normalize(match.get("away_team", ""))
+        if not model.can_predict(home, away):
+            continue
+        league = str(match.get("league") or match.get("league_code") or "")
+        if league not in base_cache:
+            base_cache[league] = league_base_rates(history, league, as_of, config=cfg)
+        match_input = {
+            "home_team": home, "away_team": away, "league_code": league,
+            "season": match.get("season"), "kickoff": match.get("kickoff"),
+            "referee": match.get("referee"),
+        }
+        try:
+            features = build_features(history, match_input, as_of=as_of, config=cfg, model=model)
+            grid = model.predict(home, away)
+            odds = _odds_map(match.get("id"), snapshot)
+            probabilities = calibrate_probabilities(
+                market_probabilities(
+                    grid, features, odds=odds, base_rates=base_cache[league], config=cfg
+                ),
+                tables,
+            )
+        except (ValueError, RuntimeError, KeyError) as exc:
+            log.warning("Safe analysis skipped for %s vs %s: %s", home, away, type(exc).__name__)
+            continue
+        candidates.append(PickCandidate(
+            match=MatchRef(
+                home=home, away=away, league=league,
+                kickoff=str(match.get("kickoff", "")),
+                match_id=match.get("id"),
+            ),
+            grid=grid, probabilities=probabilities, approved_markets=approvals,
+            features=features, odds=odds, base_rates=base_cache[league],
+            calibration_tables=tables,
+            calibration_version=version,
+        ))
+    return candidates
+
+
+def build_daily(
+    date: str | None,
+    snapshot: Mapping[str, Any] | None = None,
+    config: Config | None = None,
+) -> DailyPicks:
+    candidates = build_candidates(date, snapshot, config)
+    return pick_daily(candidates, date or datetime.now(timezone.utc).date().isoformat(), config)
+
+
+def build_brief(
+    date: str | None,
+    snapshot: Mapping[str, Any] | None = None,
+    config: Config | None = None,
+) -> str:
+    candidates = build_candidates(date, snapshot, config)
+    daily = pick_daily(
+        candidates, date or datetime.now(timezone.utc).date().isoformat(), config
+    )
+    return build_research_brief(daily.picks, daily.date, config)
+
+
+def analyze_match(
+    match_id: str,
+    snapshot: Mapping[str, Any] | None = None,
+    config: Config | None = None,
+) -> dict[str, Any] | None:
+    """Full analysis for one match, using only prior data."""
+    from api.repository import load_snapshot
+
+    snapshot = snapshot or load_snapshot()
+    match = next(
+        (row for row in snapshot.get("matches", [])
+         if str(row.get("id")) == str(match_id)),
+        None,
+    )
+    if match is None:
+        return None
+    candidates = build_candidates(str(match.get("kickoff", ""))[:10], snapshot, config)
+    candidate = next(
+        (row for row in candidates if str(row.match.match_id) == str(match_id)), None
+    )
+    if candidate is None:
+        return {
+            "match": dict(match), "factors": {}, "probabilities": [],
+            "importance": {"flags": []}, "note": None,
+            "message": "Not enough prior data to analyse this match.",
+        }
+    factors = {
+        key: {
+            "value": feature.value, "sample_size": int(feature.sample_size),
+            "missing": list(feature.missing), "source": feature.source,
+        }
+        for key, feature in (candidate.features or {}).items()
+    }
+    return {
+        "match": dict(match),
+        "factors": factors,
+        "probabilities": [row.as_dict() for row in candidate.probabilities],
+        "importance": factors.get("importance", {}).get("value", {}),
+        "note": None,
+    }
+
+
+def market_pick_status() -> list[dict[str, Any]]:
+    report = load_safe_report()
+    rows: list[dict[str, Any]] = []
+    for market, approved in approved_markets(report).items():
+        detail = (report.get("markets") or {}).get(market, {})
+        if not isinstance(detail, Mapping):
+            detail = {}
+        rows.append({
+            "market": market, "approved_for_picks": approved,
+            "status": detail.get("status", "not_approved"),
+            "reason": detail.get("reason", "No safe backtest verdict available."),
+            "high_probability": detail.get("high_probability", {}),
+            "calibration_version": detail.get("calibration_version", ""),
+        })
+    return sorted(rows, key=lambda row: row["market"])

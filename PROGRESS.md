@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-5 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-6 complete and committed.
 
 ---
 
@@ -436,5 +436,38 @@ hardcoded.
 
 **Result: PASS.** The picker is honest about thresholds and correlation; no pick is described as
 sure or guaranteed, and no bet is placed automatically.
+
+---
+
+## V2 Phase 6 — Safe Picks API
+
+**Built:** `engine/safe_service.py` rebuilds Safe Picks from the live snapshot, local CSV history
+and the Phase 3 backtest report. It fits one goal model strictly before today's kickoffs, rebuilds
+all Phase 1 features for each fixture, derives and calibrates every enabled safe market, and uses
+the stored approval flags. Markets without a calibration table are never ranked. `api/routes/safe_picks.py`
+adds all ten endpoints: `/safe-picks`, `/safe-picks/performance`, `/matches/{id}/analysis`,
+`/research-brief`, `/research-notes`, `/safe-picks/{id}/odds`, `/played`, `/settle` and
+`/markets/pick-status`. `api/repository.py` stores daily picks and pasted notes in local JSON with
+best-effort Supabase mirroring; edits (user odds, played, settled, note-applied stage) survive
+snapshot refreshes. Owner writes remain protected by `X-API-Key`; CORS now lists PATCH/DELETE too.
+A smoke check found and fixed a real bug: approval rows are objects, so their `approved_for_picks`
+flag must be read, not their dict truthiness — `singles` is correctly `not_approved`.
+
+**Checks:**
+- `python -m pytest api/tests/test_safe_api.py -q -p no:warnings` → **6 passed** (401 without key,
+  400 with field paths for a malformed note, note promotion, odds verdicts, played/settle/performance,
+  no-pick state, analysis, and the approval-flag regression).
+- Full `python -m pytest engine/tests api/tests -q -p no:warnings` → **85 passed**.
+- Real snapshot smoke check (`date=2026-11-27`, 5 fixtures): `/safe-picks` returned **1 high-probability
+  pick** — Werder Bremen vs Borussia Monchengladbach, `totals over_1.5`, calibrated **84.31%**,
+  fair odds **1.19**, supporting sample **n=374**, stage Provisional — with the Reality check panel.
+  `/research-brief` produced a 3,131-character brief; `/matches/{id}/analysis` returned 11 factor
+  groups and 16 calibrated markets; `/markets/pick-status` showed `dnb`, `double_chance`,
+  `team_goals`, `totals` as approved and `singles` as not approved. The Supabase mirror failed with
+  `DatabaseError` because the V2 schema is still not applied here, so `data/processed/safe_picks.json`
+  (gitignored) is the local source of truth.
+
+**Result: PASS.** The API serves real picks from the current live snapshot; the empty state is
+available when no market clears the gates.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.
