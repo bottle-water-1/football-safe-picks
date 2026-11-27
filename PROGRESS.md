@@ -2,9 +2,11 @@
 
 Autonomous build log required by `SPEC.md` section 14. Each phase records what was built,
 which checks ran, and the result. A failed check was fixed before the next phase started.
-All work is local; nothing has been pushed to a remote.
+Work is committed and pushed to `bottle-water-1/football-safe-picks`; hosted verification is recorded
+at the end of this file.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-8 complete and committed.
+Status: V1 Phases 1-7 complete. V2 Safe Picks Analyst Phases 0-8 complete, committed, pushed and
+verified by a successful hosted daily run.
 
 ---
 
@@ -614,3 +616,39 @@ write and the missing-CSV loaders.
 
 **Checks:** full `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **92 passed**.
 A hosted rerun is required to confirm the workflow end to end.
+
+---
+
+## Final hosted verification (commit `b9acd88`)
+
+**Run:** `https://github.com/bottle-water-1/football-safe-picks/actions/runs/46016191738` — run #4,
+`workflow_dispatch`, head SHA `b9acd8893d46b5093ba7cf24543460e55025edc8`, completed
+**success** at 2026-11-27T14:52:09Z. This is the fixed commit, not the earlier failed `ea2568e` runs.
+
+**Steps:** history refresh, history import, safe-market calibration/approvals, daily Safe Picks
+fetch + storage + settlement, and artifact upload all concluded **success**. The optional V1 backtest
+was **skipped** because `RUN_BACKTEST` was disabled; no `DatabaseError` or traceback appeared in the
+rendered job page. Artifact `football-daily` exists and is not expired.
+
+**Live state after the hosted run:** Supabase counts are `safe_picks` **4**, `calibration_tables`
+**5**, `market_status` **9**, `research_notes` **0**. The hosted job added a `2026-11-27` `totals`
+`over_1.5` provisional pick (rank 1, pending); the three historical `2025-05-25` picks remain settled
+as wins. Local API check: `/settings` returns **401** without the key and **200** with it;
+`/safe-picks/history` returns 4 tracked picks and `/safe-picks/performance` reports 3 settled, 3 wins.
+These are replayed picks, not placed bets.
+
+**What works:** the hosted daily loop (import → calibration → Safe Picks storage/settlement →
+artifact), local CSV fallback for backtests, batched multi-megabyte calibration writes, protected
+write/settings endpoints, read-only anon Supabase access, the research-brief → JSON → priced-pick
+workflow, and the Next type-check/build (13 static pages). Full local suite: **92 passed**.
+
+**Approved markets:** `dnb`, `double_chance`, `team_goals`, `totals`. `singles` is `not_approved`;
+corners and BTTS remain disabled. Every pick shows its probability and `1 / probability` fair odds,
+and the Reality check panel remains on the home screen. No pick is described as sure, guaranteed or
+a safe bet.
+
+**Blockers / owner next steps:** deploy the API and `web/` build, then set deployed `CORS_ORIGINS`
+to the real frontend origin. Live injuries, lineups, suspensions and tactics are unavailable on the
+free tier, so manual research is still required; API-Football's free tier rejects the current season,
+so the Odds API event fallback is used. V1 still has no approved market and `/value-bets` correctly
+returns `[]`.
