@@ -10,6 +10,10 @@ const ALLOWED_PATHS = [
   /^settings$/,
   /^paper-bets$/,
   /^paper-bets\/[^/]+\/settle$/,
+  /^research-notes$/,
+  /^safe-picks\/[^/]+\/odds$/,
+  /^safe-picks\/[^/]+\/played$/,
+  /^safe-picks\/[^/]+\/settle$/,
 ];
 
 function isAllowed(path: string): boolean {

@@ -135,6 +135,7 @@ def test_safe_picks_returns_probability_fair_odds_and_reality_check(
     assert pick["calibrated_prob"] == pytest.approx(0.85)
     assert pick["fair_odds"] == pytest.approx(1.0 / 0.85)
     assert pick["stage"] == "provisional"
+    assert payload["odds_margin_buffer"] == pytest.approx(CONFIG.odds_margin_buffer)
     assert "85% probability still loses" in payload["reality_check"]["lines"][0]
 
     monkeypatch.setattr(safe_service, "build_daily", lambda date, snap=None, cfg=None: _daily([]))
@@ -164,6 +165,11 @@ def test_research_note_validation_and_promotion(client: TestClient) -> None:
     assert applied["picks"][0]["calibrated_prob"] == pytest.approx(0.86)
     assert applied["warnings"] == []
 
+    notes = client.get("/research-notes").json()
+    assert notes["count"] == 1
+    assert notes["notes"][0]["date"] == DATE
+    assert notes["notes"][0]["matches"][0]["home"] == "Home FC"
+
 
 def test_user_odds_played_settle_and_performance(client: TestClient) -> None:
     pick_id = client.get("/safe-picks").json()["picks"][0]["id"]
@@ -192,6 +198,11 @@ def test_user_odds_played_settle_and_performance(client: TestClient) -> None:
     assert performance["hit_rate"] == 1.0
     assert performance["by_market"]["double_chance"]["wins"] == 1
 
+    history = client.get("/safe-picks/history").json()
+    assert history["performance"]["settled_picks"] == 1
+    assert history["picks"][0]["result"] == "won"
+    assert history["picks"][0]["played"] is True
+
 
 def test_pick_status_uses_flag_not_dict_truthiness(
     monkeypatch: pytest.MonkeyPatch
@@ -205,6 +216,42 @@ def test_pick_status_uses_flag_not_dict_truthiness(
     })
     status = {row["market"]: row["approved_for_picks"] for row in safe_service.market_pick_status()}
     assert status == {"dnb": True, "singles": False}
+
+
+def test_model_health_exposes_calibration_points_and_daily_top(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = {
+        "generated_at": "2030-01-01T00:00:00+00:00",
+        "markets": {
+            "dnb": {
+                "approved_for_picks": True, "status": "approved",
+                "reason": "held out", "calibration_version": "v-test",
+            },
+        },
+        "approvals": {"dnb": True},
+        "calibration_tables": {
+            "dnb": {
+                "version": "v-test", "method": "isotonic", "n_samples": 120,
+                "points": [{"probability": 0.80, "calibrated": 0.82, "n": 60}],
+            },
+        },
+        "daily_top": {
+            "days_replayed": 10,
+            "overall": {"picks": 3, "wins": 2, "hit_rate": 2 / 3, "n_priced_picks": 1},
+        },
+    }
+    monkeypatch.setattr(safe_service, "load_safe_report", lambda: report)
+    monkeypatch.setattr(safe_service, "market_pick_status", lambda: [{
+        "market": "dnb", "approved_for_picks": True, "status": "approved",
+        "reason": "held out", "calibration_version": "v-test",
+    }])
+    with TestClient(app) as local_client:
+        payload = local_client.get("/safe-picks/model-health").json()
+    assert payload["markets"][0]["approved_for_picks"] is True
+    assert payload["markets"][0]["n_samples"] == 120
+    assert payload["markets"][0]["points"][0]["calibrated"] == pytest.approx(0.82)
+    assert payload["daily_top"]["days_replayed"] == 10
 
 
 def test_match_analysis_and_notes(client: TestClient) -> None:

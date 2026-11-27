@@ -28,7 +28,7 @@ export function FixturesClient() {
 
   return (
     <>
-      <PageHeader title="Fixtures" subtitle="Pick a date, then open a match to see every market." />
+      <PageHeader title="Fixtures" subtitle="Pick a date, then open a match for form, goals, markets and applied research." />
 
       <Card className="mb-4">
         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -78,7 +78,7 @@ export function FixturesClient() {
             {fixtures.map((fixture) => (
               <Link
                 key={String(fixture.id)}
-                href={`/fixtures/${encodeURIComponent(String(fixture.id))}`}
+                href={`/matches/${encodeURIComponent(String(fixture.id))}`}
                 className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500 dark:focus:ring-indigo-800"
               >
                 <div className="flex items-start justify-between gap-3">

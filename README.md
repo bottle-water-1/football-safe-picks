@@ -5,10 +5,24 @@ The app is being pivoted to **Safe Picks Analyst** per `SPEC_V2.md`: a daily mat
 The V1 value-bet finder stays available but is no longer the goal of the product.
 
 A phone-first app that estimates football match probabilities and ranks **value bets** by edge.
-It never promises "sure" bets: when nothing passes the rules, the home screen says there are
-**no value bets in this snapshot**. Paper trading only — no real money.
+It never promises an outcome: when nothing passes the rules, the home screen says
+**No safe pick today**. Paper trading only — no real money.
 
-> Predictions are estimates, not guarantees. Paper trading only.
+> Estimates, not guarantees. Betting can lose money. Only use money you can afford to lose.
+
+## Daily workflow
+
+1. **Today's Picks** shows up to three high-probability picks, each with a Safety %, fair odds,
+   a Provisional/Final badge, grounded reasons, risks and a sample size.
+2. Open **Research** and use **Copy brief**. Paste the brief into Claude with your own research
+   sources and team news. There is no automatic web search in the app.
+3. Paste Claude's JSON reply into **Paste research JSON** and apply it. Validation errors are shown
+   in plain language; valid notes make the matching picks **Final** and re-rank them.
+4. Return to Today's Picks, enter the bookmaker price for each pick and use the live
+   "worth it / too low" result. Do not take a price below fair odds plus the configured buffer.
+5. Click **I played this** only if you actually placed the bet. Use **Tracker** to settle the pick.
+   If no candidate passes the gates, the home screen says **No safe pick today** and nothing is
+   weakened to fill the list.
 
 ## What is built
 
@@ -18,15 +32,18 @@ It never promises "sure" bets: when nothing passes the rules, the home screen sa
 | Value logic + backtest | `engine/value.py`, `engine/backtest.py` | Walk-forward, holdout season, Brier/log loss/calibration/ROI/CLV |
 | Daily job | `engine/run_daily.py` | Fetch → fit → predict → rank → settle, with local snapshot fallback |
 | API | `api/` | FastAPI endpoints in `SPEC.md` §10 |
-| Frontend | `web/` | Next.js App Router + TypeScript + Tailwind, mobile-first |
+| Frontend | `web/` | Next.js App Router + TypeScript + Tailwind; Today's Picks, Research, Tracker, Model health, Advanced |
+| Safe Picks | `engine/safe_service.py`, `engine/picker.py`, `engine/research.py` | Calibrated safe markets, one pick per match, manual research notes, honest daily replay |
 | Database schema | `sql/schema.sql` | Supabase/Postgres with read-only anon policies |
 | Automation | `.github/workflows/` | Daily update + Supabase keepalive |
 
-## Reading the value-bets screen
+## Reading the Advanced screens
 
-The date picker filters the matches already loaded in the current snapshot (normally the next seven
-days). It does **not** fetch older matches, refit models, or change market verdicts. With zero
-approved markets, every date shows zero bets — that is the honest result, not a broken filter.
+The original **Value bets**, **History**, **Paper bets** and **Performance** screens live under
+Advanced. Their date picker filters matches already loaded in the current snapshot (normally the
+next seven days); it does **not** fetch older matches, refit models, or change market verdicts.
+V1 has no approved market in the current local backtest, so Value bets intentionally returns an
+empty list. That is an honest result, not a broken filter.
 
 The **History** screen is different: it shows a capped sample (default 2,000) of individual
 walk-forward picks from past seasons, with the price, model estimate, outcome and score. Every row is
@@ -112,21 +129,25 @@ On Windows, use `npm.cmd` / `npx.cmd`; the plain `npm` PowerShell shim can be bl
 
 ### Owner-only actions
 
-The browser never receives `API_ACCESS_KEY`. Settings saves and paper-bet writes go through
-`/api/server/...` in Next, which adds `X-API-Key` on the server before calling FastAPI. Requests
-without the key return `401`; a missing key in either process returns `503`/a clear UI error rather
-than silently allowing writes.
+The browser never receives `API_ACCESS_KEY`. Settings saves, paper-bet writes, research-note
+application, odds entry, played marks and pick settlement go through `/api/server/...` in Next,
+which adds `X-API-Key` on the server before calling FastAPI. Requests without the key return
+`401`; a missing key in either process returns `503`/a clear UI error rather than silently allowing
+writes. Set the same `API_ACCESS_KEY` for the Python backend and the Next server; leave it blank to
+keep writes blocked.
 
 ## Tests
 
 ```bash
-python -m pytest engine/tests api/tests -q
-cd web && npm.cmd run build
+python -m pytest engine/tests api/tests -q -p no:warnings
+cd web && npx.cmd tsc --noEmit && npm.cmd run build
 ```
 
-The Python suite covers value math, no-lookahead fitting, corner calibration, mocked live fetches,
-quota tracking, offline snapshots and paper-bet settlement. The live APIs themselves are mocked;
-no test spends quota.
+The Python suite covers value math, no-lookahead fitting, safe-market calibration and approval,
+research-note validation, daily pick rules, odds verdicts, the Safe Picks API, quota tracking and
+offline snapshots. The live APIs themselves are mocked in tests; no test spends quota. The web
+checks type-check and build every screen, including the phone-first Today's Picks, Research,
+Tracker, Match analysis, Model health and Advanced screens.
 
 ## Automation
 
@@ -144,4 +165,11 @@ no test spends quota.
 - The final season is held out from tuning and reported separately. Set `HOLDOUT_SEASONS=2024` to
   hold out the `2024-25` season; matching uses the season start year. Walk-forward refits monthly by
   default (`BACKTEST_FREQUENCY=M`).
-- This is paper trading. Nothing here is financial advice or a guarantee of any outcome.
+- Safe markets are approved only when walk-forward calibration has at least 300 observations and
+  held-out actual results within 3 percentage points of predicted in the 0.80+ bucket. Unapproved
+  markets are never ranked.
+- Live injuries, lineups, suspensions and tactics are not available on the free data tier. That is
+  why picks stay Provisional until you paste a manual research note.
+- The daily top-3 replay is hypothetical: no research, no placed bets and almost no historical
+  prices. Its ROI is not a betting claim.
+- This is paper trading. Nothing here is financial advice or a promise of any outcome.

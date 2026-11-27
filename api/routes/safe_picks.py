@@ -94,6 +94,8 @@ def _view(date: str) -> dict[str, Any]:
         "combined_probability": combined,
         "reality_check": reality,
         "message": message,
+        # The UI uses this to judge entered prices without hardcoding a buffer.
+        "odds_margin_buffer": float(_config().odds_margin_buffer),
     }
 
 
@@ -139,9 +141,75 @@ def safe_picks_performance() -> dict[str, Any]:
     }
 
 
+@router.get("/safe-picks/history")
+def safe_picks_history() -> dict[str, Any]:
+    """All stored picks, newest first, with the running settled hit rate."""
+    rows = sorted(
+        repository.load_safe_picks()["picks"],
+        key=lambda row: (str(row.get("pick_date", "")), int(row.get("rank", 0) or 0)),
+        reverse=True,
+    )
+    return {
+        "picks": [_decorate(row) for row in rows],
+        "performance": safe_picks_performance(),
+    }
+
+
+@router.get("/safe-picks/model-health")
+def safe_picks_model_health() -> dict[str, Any]:
+    """Calibration points, market approvals and the honest daily simulation."""
+    report = safe_service.load_safe_report()
+    tables = safe_service.calibration_tables(report)
+    markets: list[dict[str, Any]] = []
+    for status in safe_service.market_pick_status():
+        market = str(status["market"])
+        table = tables.get(market)
+        markets.append({
+            **status,
+            "n_samples": int(getattr(table, "n_samples", 0) or 0),
+            "calibration_method": str(getattr(table, "method", "")),
+            "points": [
+                {
+                    "probability": float(point.probability),
+                    "calibrated": float(point.calibrated),
+                    "n": int(point.n),
+                }
+                for point in (table.points if table is not None else ())
+            ],
+        })
+    return {
+        "markets": markets,
+        "daily_top": dict(report.get("daily_top") or {}),
+        "generated_at": report.get("generated_at"),
+        "note": "Simulation only: no research, no placed bets and no promised outcomes.",
+    }
+
+
 @router.get("/markets/pick-status")
 def markets_pick_status() -> list[dict[str, Any]]:
     return safe_service.market_pick_status()
+
+
+@router.get("/research-notes")
+def get_research_notes() -> dict[str, Any]:
+    """Applied manual notes, newest first, for the Research screen."""
+    entries: list[dict[str, Any]] = []
+    for date, notes in repository.load_research_notes().items():
+        for note in notes:
+            matches = note.get("matches") or []
+            summary = []
+            for item in matches:
+                match = item.get("match") or {}
+                summary.append({
+                    "home": match.get("home", ""),
+                    "away": match.get("away", ""),
+                    "league": match.get("league", ""),
+                    "confidence": item.get("researcher_confidence", ""),
+                    "source_count": len(item.get("sources") or []),
+                })
+            entries.append({"date": date, "matches": summary})
+    entries.sort(key=lambda row: str(row.get("date", "")), reverse=True)
+    return {"notes": entries, "count": len(entries)}
 
 
 @router.get("/research-brief")

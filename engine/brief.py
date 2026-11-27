@@ -83,7 +83,7 @@ def build_research_brief(
     ]
     lines = [
         f"SAFE PICKS RESEARCH BRIEF — {date}",
-        "These are high-probability provisional picks, not sure things. "
+        "These are high-probability provisional picks, not promises. "
         "Please research only the matches below.",
         "",
     ]

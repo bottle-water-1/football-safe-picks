@@ -4,7 +4,7 @@ Autonomous build log required by `SPEC.md` section 14. Each phase records what w
 which checks ran, and the result. A failed check was fixed before the next phase started.
 All work is local; nothing has been pushed to a remote.
 
-Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-6 complete and committed.
+Status: V1 Phases 1-7 committed. V2 Safe Picks Analyst Phases 0-7 complete and committed.
 
 ---
 
@@ -471,3 +471,45 @@ flag must be read, not their dict truthiness — `singles` is correctly `not_app
 available when no market clears the gates.
 
 No bet is presented as guaranteed or sure. This is paper trading only, not financial advice.
+
+---
+
+## V2 Phase 7 — Frontend
+
+**Built:** The Next.js shell is now Safe Picks Analyst. The home screen is Today's Picks: up to three
+cards with match/kickoff, plain-language selection, Safety %, fair odds and a "don't take below"
+price, Provisional/Final badge, grounded reasons with sample sizes, risks, live bookmaker-odds
+verdict, "I played this" and a match-analysis link. Underneath are the combined probability warning
+and the permanent Reality check panel; failing the gates shows **No safe pick today**. New screens:
+Research (copy brief, paste Claude JSON, plain-language validation errors, applied-note list),
+Pick tracker (stored picks, played/result status, manual settlement and running hit rate), Match
+analysis (Form, Head-to-head, Goals profile, Table and importance, Referee, Research notes, All
+markets), Model health (approval table, per-market calibration charts, daily top-3 replay) and
+Advanced (V1 fixtures/value bets/history/paper bets/performance). Settings now exposes V2
+thresholds, weights and penalties while keeping secrets environment-only.
+
+Three read endpoints were added for the UI: `/safe-picks/history`, `/safe-picks/model-health` and
+`GET /research-notes`; `/safe-picks` now returns `odds_margin_buffer` so price checks use the
+configured value instead of a hardcoded one. The Next server proxy allows research notes and pick
+odds/played/settle actions, and API validation errors that arrive as lists are rendered in plain
+language. The README now documents the daily workflow: brief → paste research JSON → enter odds →
+play or skip.
+
+**Checks:**
+- `python -m pytest api/tests/test_safe_api.py api/tests/test_api.py -q -p no:warnings` → **15 passed**.
+- Full `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **86 passed**.
+- `npx.cmd tsc --noEmit` → clean; `npm.cmd run build` → **passed**, 13 static pages generated.
+- Real local smoke at phone size (headless Chrome, 390×844): home rendered the current Werder Bremen
+  vs Borussia Monchengladbach pick with **84.3%**, fair odds **1.19**, Provisional badge, Reasons,
+  Risks, odds input, "I played this", combined probability and Reality check. Setting the date to
+  `2030-01-01` rendered **No safe pick today** with no misleading combined figure. Research,
+  Model health, Tracker, Advanced and V1 Value bets all rendered their expected panels at the same
+  viewport, and the permanent footer text appeared.
+- Real API smoke: `/safe-picks/model-health` showed 5 markets (4 approved), 1,160 replayed days and
+  14,758 calibration points for `dnb`; `/research-notes` returned 0 notes before any paste;
+  `/research-brief` contained no disallowed promise wording.
+
+**Result: PASS.** Phase 7 only adds views and read support; thresholds, research rules and pick
+eligibility still live in the engine. Hosted Actions secrets, a configured `API_ACCESS_KEY`, the V2
+Supabase schema, live team news and automatic LLM search remain owner-side or blocked as recorded
+above.

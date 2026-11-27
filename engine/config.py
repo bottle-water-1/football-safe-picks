@@ -255,8 +255,21 @@ class Config:
 
     def as_settings_dict(self) -> dict[str, str]:
         names = [
+            # V1 value-finder settings (kept under Advanced).
             "min_edge", "min_ev", "min_odds", "max_odds", "kelly_fraction",
             "max_stake_pct", "bankroll", "decay_half_life_days", "min_team_matches",
+            # V2 Safe Picks thresholds, weights and penalties.
+            "min_safe_prob", "min_fair_odds", "odds_margin_buffer", "picks_per_day",
+            "min_picks_per_day", "max_picks_per_day", "require_research",
+            "model_weight", "market_blend_weight", "dispute_gap", "brief_max_matches",
+            "enable_corners", "enable_btts", "approval_min_n", "approval_max_gap",
+            "form_matches", "h2h_matches", "max_research_adjustment",
+            "adj_attacker_high", "adj_attacker_medium", "adj_defender_high",
+            "adj_goalkeeper_high", "safety_sample_penalty", "safety_dispute_penalty",
+            "safety_research_penalty", "safety_volatility_penalty",
+            "research_penalty_rotation", "research_penalty_unconfirmed_lineup",
+            "research_penalty_low_confidence", "research_penalty_medium_confidence",
+            "max_research_penalty",
         ]
         # Keep whole-number settings friendly in the UI and on round-trips:
         # a bankroll of 2000 should not come back as "2000.0".

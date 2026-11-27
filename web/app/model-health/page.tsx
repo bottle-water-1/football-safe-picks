@@ -1,5 +1,5 @@
-import { ModelHealthClient } from "@/components/model-health-client";
+import { SafeModelHealthClient } from "@/components/safe-model-health-client";
 
 export default function ModelHealthPage() {
-  return <ModelHealthClient />;
+  return <SafeModelHealthClient />;
 }

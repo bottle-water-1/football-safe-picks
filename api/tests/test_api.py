@@ -139,11 +139,17 @@ def test_paper_bets_and_performance(client: TestClient) -> None:
 
 
 def test_settings_roundtrip(client: TestClient) -> None:
-    response = client.put("/settings", headers=HEADERS, json={"min_edge": "0.05", "bankroll": "2000"})
+    response = client.put("/settings", headers=HEADERS, json={
+        "min_edge": "0.05", "bankroll": "2000",
+        "min_safe_prob": "0.82", "picks_per_day": "2", "require_research": "false",
+    })
     assert response.status_code == 200
     settings = client.get("/settings", headers=HEADERS).json()["settings"]
     assert settings["min_edge"] == "0.05"
     assert settings["bankroll"] == "2000"
+    assert settings["min_safe_prob"] == "0.82"
+    assert settings["picks_per_day"] == "2"
+    assert settings["require_research"] == "False"
 
 
 def test_owner_actions_require_api_key(client: TestClient) -> None:

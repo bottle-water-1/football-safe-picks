@@ -38,12 +38,40 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
+function cleanDetail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text ? text.slice(0, 300) : null;
+}
+
 function readErrorDetail(body: unknown): string | null {
-  if (typeof body === "string" && body.trim()) return body.trim().slice(0, 200);
+  const direct = cleanDetail(body);
+  if (direct) return direct;
+
+  if (Array.isArray(body)) {
+    const parts = body
+      .map((item) => {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const record = item as Record<string, unknown>;
+          const message =
+            cleanDetail(record.msg) ??
+            cleanDetail(record.message) ??
+            cleanDetail(record.detail) ??
+            "invalid value";
+          const location = Array.isArray(record.loc)
+            ? record.loc.filter((part): part is string => typeof part === "string").join(".")
+            : "";
+          return location ? `${location}: ${message}` : message;
+        }
+        return cleanDetail(item);
+      })
+      .filter((part): part is string => Boolean(part));
+    return parts.length ? parts.join("; ").slice(0, 600) : null;
+  }
+
   if (body && typeof body === "object") {
     const record = body as Record<string, unknown>;
-    const detail = record.detail ?? record.message ?? record.error;
-    if (typeof detail === "string" && detail.trim()) return detail.trim().slice(0, 200);
+    return readErrorDetail(record.detail ?? record.message ?? record.error);
   }
   return null;
 }

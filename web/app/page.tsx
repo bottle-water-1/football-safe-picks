@@ -1,5 +1,5 @@
-import { ValueBetsClient } from "@/components/value-bets-client";
+import { SafePicksClient } from "@/components/safe-picks-client";
 
 export default function HomePage() {
-  return <ValueBetsClient />;
+  return <SafePicksClient />;
 }

@@ -168,3 +168,208 @@ export interface PlacePaperBetInput {
   value_bet_id?: Id | null;
   stake_pct?: number | null;
 }
+
+export interface SafeMatch {
+  match_id?: Id;
+  id?: Id;
+  league?: string;
+  kickoff?: string;
+  home?: string;
+  away?: string;
+  home_team?: string;
+  away_team?: string;
+  [key: string]: unknown;
+}
+
+export interface OddsVerdict {
+  user_odds: number;
+  fair_odds: number;
+  required_odds: number;
+  worth_it: boolean;
+  implied_probability?: number | null;
+  difference?: number | null;
+  message: string;
+  [key: string]: unknown;
+}
+
+export interface SafePick {
+  id?: Id | null;
+  match_id: Id;
+  match?: SafeMatch | null;
+  pick_date?: string;
+  rank?: number;
+  market: string;
+  selection: string;
+  line?: number | string | null;
+  raw_prob?: number | null;
+  calibrated_prob: number;
+  fair_odds: number;
+  safety_score?: number | null;
+  stage: string;
+  reasons?: string[];
+  risks?: string[];
+  sample_size?: number;
+  played?: boolean;
+  result?: string;
+  score?: string;
+  user_odds?: number | null;
+  odds_verdict?: OddsVerdict | null;
+  [key: string]: unknown;
+}
+
+export interface RealityCheck {
+  combined_probability?: number;
+  lines?: string[];
+  singles_are_safer?: boolean;
+  [key: string]: unknown;
+}
+
+export interface SafePicksResponse {
+  date: string;
+  picks: SafePick[];
+  combined_probability: number;
+  reality_check: RealityCheck;
+  message: string;
+  odds_margin_buffer?: number;
+  [key: string]: unknown;
+}
+
+export interface SafePickPerformance {
+  tracked_picks?: number;
+  settled_picks?: number;
+  wins?: number;
+  hit_rate?: number | null;
+  longest_win_streak?: number;
+  by_market?: Record<string, { picks?: number; wins?: number }>;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface SafePickHistory {
+  picks: SafePick[];
+  performance: SafePickPerformance;
+  [key: string]: unknown;
+}
+
+export interface ResearchNoteSummary {
+  date: string;
+  matches: Array<{
+    home?: string;
+    away?: string;
+    league?: string;
+    confidence?: string;
+    source_count?: number;
+  }>;
+  [key: string]: unknown;
+}
+
+export interface ResearchNotesResponse {
+  notes: ResearchNoteSummary[];
+  count?: number;
+  [key: string]: unknown;
+}
+
+export interface ResearchPostResponse {
+  date: string;
+  applied: number;
+  warnings?: string[];
+  picks?: SafePick[];
+  [key: string]: unknown;
+}
+
+export interface CalibrationPointRow {
+  probability: number;
+  calibrated: number;
+  n: number;
+}
+
+export interface SafeMarketHealth {
+  market: string;
+  approved_for_picks: boolean;
+  status: string;
+  reason?: string;
+  calibration_version?: string;
+  n_samples?: number;
+  calibration_method?: string;
+  points?: CalibrationPointRow[];
+  high_probability?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface DailyTop {
+  note?: string;
+  days_replayed?: number;
+  days_with_picks?: number;
+  no_pick_days?: number;
+  share_of_days_all_picks_hit?: number;
+  overall?: {
+    picks?: number;
+    wins?: number;
+    hit_rate?: number | null;
+    roi?: number | null;
+    n_priced_picks?: number;
+  };
+  validation?: {
+    picks?: number;
+    wins?: number;
+    hit_rate?: number | null;
+    roi?: number | null;
+    n_priced_picks?: number;
+  };
+  holdout?: {
+    picks?: number;
+    wins?: number;
+    hit_rate?: number | null;
+    roi?: number | null;
+    n_priced_picks?: number;
+  };
+  by_market?: Record<string, {
+    picks?: number;
+    wins?: number;
+    hit_rate?: number | null;
+  }>;
+  [key: string]: unknown;
+}
+
+export interface SafeModelHealth {
+  markets: SafeMarketHealth[];
+  daily_top: DailyTop;
+  generated_at?: string | null;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface AnalysisFactor {
+  value?: unknown;
+  sample_size?: number;
+  missing?: string[];
+  source?: string;
+  [key: string]: unknown;
+}
+
+export interface MarketProbabilityRow {
+  market: string;
+  selection: string;
+  line?: number | string | null;
+  model_prob?: number | null;
+  empirical_prob?: number | null;
+  market_prob?: number | null;
+  raw_prob?: number | null;
+  probability?: number | null;
+  calibrated_prob?: number | null;
+  fair_odds?: number | null;
+  disputed?: boolean;
+  sample_size?: number;
+  method?: string;
+  [key: string]: unknown;
+}
+
+export interface MatchAnalysis {
+  match: Fixture;
+  factors?: Record<string, AnalysisFactor>;
+  probabilities?: MarketProbabilityRow[];
+  importance?: Record<string, unknown>;
+  note?: ResearchNoteSummary | null;
+  message?: string;
+  [key: string]: unknown;
+}

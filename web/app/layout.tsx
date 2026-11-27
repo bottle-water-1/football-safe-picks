@@ -5,8 +5,8 @@ import { AppShell } from "@/components/app-shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Football Value Finder",
-  description: "Ranked football value estimates and paper trading.",
+  title: "Safe Picks Analyst",
+  description: "Daily high-probability football picks with fair odds, research notes and honest risks.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

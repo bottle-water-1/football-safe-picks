@@ -6,11 +6,11 @@ import type { ReactNode } from "react";
 
 const NAV = [
   { href: "/", label: "Today" },
-  { href: "/fixtures", label: "Fixtures" },
-  { href: "/history", label: "History" },
-  { href: "/paper-bets", label: "Paper bets" },
-  { href: "/performance", label: "Performance" },
+  { href: "/research", label: "Research" },
+  { href: "/tracker", label: "Tracker" },
   { href: "/model-health", label: "Model health" },
+  { href: "/fixtures", label: "Analysis" },
+  { href: "/advanced", label: "Advanced" },
   { href: "/settings", label: "Settings" },
 ];
 
@@ -18,19 +18,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50/95 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
         <div className="mx-auto max-w-2xl px-4 pt-3">
           <div className="flex items-center justify-between gap-3">
             <Link href="/" className="text-base font-bold tracking-tight sm:text-lg">
-              Football Value Finder
+              Safe Picks Analyst
             </Link>
             <span className="shrink-0 rounded-full border border-slate-300 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:border-slate-700 dark:text-slate-300">
-              Paper only
+              Estimates
             </span>
           </div>
           <p className="mt-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200">
-            Predictions are estimates, not guarantees. Paper trading only.
+            High-probability picks with fair odds and honest risks. Never a promise of a result.
           </p>
         </div>
         <nav
@@ -42,7 +42,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               const active =
                 item.href === "/"
                   ? pathname === "/"
-                  : pathname.startsWith(item.href);
+                  : pathname.startsWith(item.href) ||
+                    (item.href === "/fixtures" && pathname.startsWith("/matches"));
               return (
                 <Link
                   key={item.href}
@@ -61,7 +62,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-2xl px-3 py-5 pb-12">{children}</main>
+      <main className="mx-auto w-full max-w-2xl flex-1 px-3 py-5 pb-12">{children}</main>
+      <footer className="border-t border-slate-200 px-4 py-4 text-center text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+        Estimates, not guarantees. Betting can lose money. Only use money you can afford to lose.
+      </footer>
     </div>
   );
 }
