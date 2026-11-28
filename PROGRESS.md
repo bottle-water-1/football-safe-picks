@@ -667,8 +667,10 @@ than silently dropped.
 `api/repository.py` now reads Supabase first and treats the local `snapshot.json` as an offline
 fallback only. Supabase match/team/league ids are mapped back to names and codes, and both the API
 and the daily job publish `snapshot_generated_at`, `snapshot_source` and `snapshot_date` to the
-`settings` table. Safe Picks date filtering parses and converts every kickoff to UTC before choosing
-the date. A date with no fixtures now says
+`settings` table. `engine/safe_service.py` also rebuilds the backtest verdicts from the hosted
+`market_status` rows when they are newer than the local report, so deployed Model health shows the
+hosted 95% intervals. Safe Picks date filtering parses and converts every kickoff to UTC before
+choosing the date. A date with no fixtures now says
 **No fixture data for this date (snapshot from …)** instead of **No safe pick today**; the UI adds a
 UTC Today button, a Latest fixture date button and a skipped-teams card.
 
@@ -684,10 +686,10 @@ ManualProvider remains the only research input, corners/BTTS stay disabled, and 
   job history: `2019-20` through `2026-27`. Newest match per league (UTC): `D1 2026-11-22`,
   `D2 2026-11-22`, `E0 2026-11-23`, `E1 2026-11-25`, `F1 2026-11-22`, `F2 2026-11-23`,
   `I1 2026-11-23`, `I2 2026-11-25`, `SP1 2026-11-23`, `SP2 2026-11-23`.
-- `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **101 passed**.
+- `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **102 passed**.
   New tests cover freshness gating, UTC date filtering, missing-fixture wording, skipped teams,
-  holdout-only approval, Wilson intervals, Supabase-first snapshot loading and published snapshot
-  metadata.
+  holdout-only approval, Wilson intervals, Supabase-first snapshot loading, published snapshot
+  metadata and hosted market-verdict fallback.
 - `npx.cmd tsc --noEmit` → clean; `npm.cmd run build` → **PASS** (13 static pages).
 - Local Supabase-first smoke: `source=supabase`,
   `generated_at=2026-11-26T15:43:30.935086+00:00`, 5 fixtures on `2026-11-27` and 20 on
@@ -698,7 +700,32 @@ ManualProvider remains the only research input, corners/BTTS stay disabled, and 
   picks (Werder Bremen vs Borussia Monchengladbach, `totals over_1.5`, `0.80205`; Venezia vs Bologna,
   `double chance 12`, `0.813016`) with Racing Santander reported as `no data, skipped`.
 
-**Pending:** the refreshed `python -m engine.safe_backtest` run with the 80-CSV history and two held-out
-seasons is still regenerating `data/processed/safe_backtest.json`. Its approvals, intervals and
-Supabase write result will be appended here. The hosted `daily-update` run on the new commit is also
-owner-side (no local `gh` token); its verification will be appended after the owner dispatches it.
+**Hosted verification:** the owner dispatched `daily-update` on `7db0974`; run
+[46114539910](https://github.com/bottle-water-1/football-safe-picks/actions/runs/46114539910)
+finished **success** at `2026-11-28T07:04:13Z`. Every required step passed: refresh CSVs, print
+history coverage and check freshness, import history, the skipped optional V1 backtest, the
+safe-market calibration/approval backtest (`06:10:52Z`–`07:03:17Z`), `run_daily`, and artifact upload.
+The earlier run on `2c37c98` was cancelled by the old 45-minute job limit; the 120-minute limit fixed
+that.
+
+After the hosted run, Supabase reported `snapshot_generated_at=2026-11-28T07:03:30.766016+00:00`,
+`snapshot_source=the-odds-api`, `snapshot_date=2026-12-10`, and row counts `safe_picks=6`,
+`matches=28,258`, `odds=1,522,162`, `predictions=16,798`. The API read the snapshot from Supabase
+with 5 fixtures on `2026-11-27`, 31 on `2026-11-28`, and the correct missing-date message
+**No fixture data for this date (snapshot from 2026-11-28T07:03:30.766016+00:00)** for `2030-01-01`.
+Racing Santander was still reported as `no data, skipped`; eight teams on the `2026-11-28` slate were
+similarly explained instead of silently dropped.
+
+The hosted market verdicts were read back from Supabase (not the stale local report): `dnb`,
+`double_chance` and `team_goals` are approved on the two held-out seasons, `singles` and `totals`
+are not. The held-out high-probability results are `dnb` n=444, predicted 86.0%, actual 89.0%,
+95% interval 85.7%–91.6%; `double_chance` n=1,639, predicted 84.3%, actual 85.7%, interval
+83.9%–87.3%; `team_goals` n=1,367, predicted 84.3%, actual 85.6%, interval 83.6%–87.3%.
+`totals` failed approval because `holdout gap=-0.033 exceeds 0.030` (n=636, predicted 83.2%,
+actual 79.9%, interval 76.6%–82.8%); `singles` failed on `holdout n=37 below 300`. The
+deployed-facing service now rebuilds these verdicts from hosted `market_status` rows, so Model health
+shows the intervals without depending on a local backtest file.
+
+The long-running local `python -m engine.safe_backtest` process was not needed for this hosted
+verification; its older local `safe_backtest.json` is intentionally superseded by the hosted rows.
+No betting threshold was changed. V1 still has no approved market and `/value-bets` returns `[]`.

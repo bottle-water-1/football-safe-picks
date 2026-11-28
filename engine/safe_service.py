@@ -35,7 +35,7 @@ SAFE_BACKTEST_PATH = PROCESSED_DIR / "safe_backtest.json"
 ODDS_KEYS = {"home": "1", "draw": "X", "away": "2"}
 
 
-def load_safe_report() -> dict[str, Any]:
+def _load_local_safe_report() -> dict[str, Any]:
     if not SAFE_BACKTEST_PATH.exists():
         return {}
     try:
@@ -44,6 +44,91 @@ def load_safe_report() -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         log.warning("Safe backtest report unreadable: %s", type(exc).__name__)
         return {}
+
+
+def _json_value(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_hosted_safe_report() -> dict[str, Any]:
+    """Rebuild the verdicts persisted by a hosted backtest from Supabase.
+
+    The deployed API has no local ``safe_backtest.json``; the daily job stores
+    the approval detail there instead. Without this fallback Model health would
+    show stale or empty verdicts even after a fresh hosted backtest.
+    """
+    try:
+        from api import repository
+        statuses = repository.load_hosted_market_status()
+        if not statuses:
+            statuses = repository.load_snapshot().get("market_status") or {}
+    except Exception as exc:
+        log.warning("Could not read hosted market verdicts: %s", type(exc).__name__)
+        return {}
+    if not isinstance(statuses, Mapping) or not statuses:
+        return {}
+    markets: dict[str, dict[str, Any]] = {}
+    generated: list[str] = []
+    for market, row in statuses.items():
+        if not isinstance(row, Mapping):
+            continue
+        approval = _json_value(row.get("approval_detail")) or {}
+        detail = _json_value(row.get("detail")) or {}
+        if not isinstance(approval, Mapping):
+            approval = {}
+        if not isinstance(detail, Mapping):
+            detail = {}
+        markets[str(market)] = {
+            "market": str(market),
+            "approved_for_picks": bool(row.get("approved_for_picks")),
+            "status": str(row.get("status") or "not_approved"),
+            "reason": str(approval.get("reason") or "No safe backtest verdict available."),
+            "calibration_version": str(row.get("calibration_version") or ""),
+            "plain_english": str(detail.get("plain_english") or ""),
+            "high_probability": approval.get("high_probability") or {},
+            "validation": approval.get("validation") or {},
+            "buckets": _json_value(row.get("buckets")) or {},
+            "holdout": _json_value(row.get("holdout_stats")) or {},
+            "calibration": detail.get("calibration") or {},
+        }
+        stamp = str(row.get("updated_at") or row.get("created_at") or "")
+        if stamp:
+            generated.append(stamp)
+    if not markets:
+        return {}
+    return {
+        "generated_at": max(generated) if generated else None,
+        "source": "supabase market_status",
+        "markets": markets,
+        "approved_markets": sorted(
+            market for market, row in markets.items() if row["approved_for_picks"]
+        ),
+        "approvals": {
+            market: bool(row["approved_for_picks"]) for market, row in markets.items()
+        },
+        "calibration_tables": {
+            market: row["calibration"] for market, row in markets.items()
+            if isinstance(row.get("calibration"), Mapping) and row["calibration"]
+        },
+    }
+
+
+def load_safe_report() -> dict[str, Any]:
+    """Use the freshest available verdicts: hosted Supabase first, local file second."""
+    local = _load_local_safe_report()
+    hosted = _load_hosted_safe_report()
+    if not hosted:
+        return local
+    if not local:
+        return hosted
+    local_stamp = str(local.get("generated_at") or "")
+    hosted_stamp = str(hosted.get("generated_at") or "")
+    return hosted if hosted_stamp >= local_stamp else local
 
 
 def calibration_tables(report: Mapping[str, Any] | None = None) -> dict[str, CalibrationTable]:

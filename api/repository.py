@@ -115,6 +115,21 @@ def _db_snapshot() -> dict[str, Any] | None:
         return None
 
 
+def load_hosted_market_status() -> dict[str, Any] | None:
+    """Read market verdicts straight from Supabase, without local overrides."""
+    if not is_available():
+        return None
+    try:
+        rows = db(CONFIG).select("market_status", limit=500)
+        statuses = {
+            str(row["market"]): row for row in rows if row.get("market") is not None
+        }
+        return statuses or None
+    except Exception as exc:
+        log.warning("Could not read hosted market status: %s", type(exc).__name__)
+        return None
+
+
 def load_market_status() -> dict[str, Any] | None:
     if MARKET_STATUS_PATH.exists():
         try:

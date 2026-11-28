@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
 import pytest
 
+import api.repository as repository
 from engine import safe_service
 
 
@@ -47,6 +49,46 @@ def test_missing_fixtures_get_snapshot_message_not_no_pick() -> None:
     assert daily.picks == ()
     assert daily.message == status["message"]
     assert daily.fixture_data == status
+
+
+def test_load_safe_report_prefers_fresh_hosted_market_status(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local_path = tmp_path / "safe_backtest.json"
+    local_path.write_text(json.dumps({
+        "generated_at": "2030-01-01T00:00:00+00:00",
+        "markets": {"dnb": {"plain_english": "stale local verdict"}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(safe_service, "SAFE_BACKTEST_PATH", local_path)
+    hosted_row = {
+        "market": "dnb",
+        "status": "approved",
+        "approved_for_picks": True,
+        "calibration_version": "v-hosted",
+        "updated_at": "2031-01-01T00:00:00+00:00",
+        "approval_detail": json.dumps({
+            "reason": "high-probability bucket accurate on holdout",
+            "high_probability": {
+                "holdout": {"count": 320, "interval_95": [0.84, 0.91]}
+            },
+        }),
+        "detail": json.dumps({
+            "plain_english": "fresh hosted verdict",
+            "calibration": {"version": "v-hosted", "points": []},
+        }),
+        "holdout_stats": json.dumps({"brier": 0.1}),
+        "buckets": json.dumps({}),
+    }
+    monkeypatch.setattr(repository, "load_hosted_market_status", lambda: {"dnb": hosted_row})
+    monkeypatch.setattr(repository, "load_snapshot", lambda: {
+        "market_status": {"dnb": {"updated_at": "2020-01-01T00:00:00+00:00"}}
+    })
+
+    report = safe_service.load_safe_report()
+    assert report["source"] == "supabase market_status"
+    assert report["markets"]["dnb"]["plain_english"] == "fresh hosted verdict"
+    assert report["approved_markets"] == ["dnb"]
+    assert report["approvals"] == {"dnb": True}
 
 
 def test_market_pick_status_surfaces_held_out_interval_text(
