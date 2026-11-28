@@ -132,10 +132,21 @@ export function SafeModelHealthClient() {
               </table>
             </div>
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              Approval requires at least 300 calibration observations and held-out actual results
-              within 3 percentage points of predicted in the 0.80+ band. Unapproved markets are not
+              Approval uses held-out seasons only: at least 300 observations in the 0.80+ band and
+              actual results within 3 percentage points of predicted. Unapproved markets are not
               ranked.
             </p>
+            {health.data.markets.some((market) => market.plain_english) ? (
+              <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 dark:border-slate-800">
+                {health.data.markets
+                  .filter((market) => market.plain_english)
+                  .map((market) => (
+                    <p key={`${market.market}-plain`} className="text-xs text-slate-600 dark:text-slate-400">
+                      <strong>{safeMarketLabel(market.market)}:</strong> {market.plain_english}
+                    </p>
+                  ))}
+              </div>
+            ) : null}
           </Card>
 
           <SectionTitle>Calibration by market</SectionTitle>

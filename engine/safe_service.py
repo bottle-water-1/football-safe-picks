@@ -7,6 +7,7 @@ result: the goal model and all features are fitted strictly before kickoff.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
@@ -21,7 +22,7 @@ from engine.analysis.safe_markets import (
 )
 from engine.backtest import load_history_locally
 from engine.brief import build_research_brief
-from engine.config import PROCESSED_DIR, Config
+from engine.config import CONFIG, PROCESSED_DIR, Config
 from engine.data.clean import TeamNormalizer
 from engine.logging_config import get_logger
 from engine.models.goal_model import GoalModel
@@ -94,24 +95,61 @@ def _utc(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    if not parsed.tzinfo:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _utc_date_key(value: Any) -> str:
+    """Kickoff day in UTC, never the raw string's local offset."""
+    parsed = _utc(value)
+    return parsed.date().isoformat() if parsed is not None else ""
 
 
 def _matches_for_date(snapshot: Mapping[str, Any], date: str | None) -> list[dict[str, Any]]:
     matches = [dict(row) for row in snapshot.get("matches", []) if isinstance(row, Mapping)]
+    keyed = [(row, _utc_date_key(row.get("kickoff"))) for row in matches]
     if date:
-        return [row for row in matches if str(row.get("kickoff", "")).startswith(date)]
+        return [row for row, key in keyed if key == date]
     today = datetime.now(timezone.utc).date().isoformat()
-    for target in (today,):
-        selected = [row for row in matches if str(row.get("kickoff", "")).startswith(target)]
-        if selected:
-            return selected
+    selected = [row for row, key in keyed if key == today]
+    if selected:
+        return selected
     kicks = [_utc(row.get("kickoff")) for row in matches]
     latest = max((value for value in kicks if value is not None), default=None)
     if latest is None:
         return matches[:20]
     day = latest.date().isoformat()
-    return [row for row in matches if str(row.get("kickoff", "")).startswith(day)]
+    return [row for row, key in keyed if key == day]
+
+
+def fixture_data_status(
+    snapshot: Mapping[str, Any], date: str | None = None
+) -> dict[str, Any]:
+    """Distinguish 'no fixtures' from 'no qualifying pick', in UTC."""
+    keyed = [
+        (row, _utc_date_key(row.get("kickoff")))
+        for row in snapshot.get("matches", []) if isinstance(row, Mapping)
+    ]
+    dates = sorted(key for _, key in keyed if key)
+    today = datetime.now(timezone.utc).date().isoformat()
+    requested = date or today
+    matches = [row for row, key in keyed if key == requested]
+    generated = str(snapshot.get("generated_at") or "unknown")
+    source = str(snapshot.get("source") or "unknown")
+    has_fixtures = bool(matches)
+    return {
+        "requested_date": requested,
+        "latest_fixture_date": dates[-1] if dates else None,
+        "fixture_count": len(matches),
+        "snapshot_from": generated,
+        "snapshot_source": source,
+        "has_fixtures": has_fixtures,
+        "stale": not has_fixtures,
+        "message": "" if has_fixtures else (
+            f"No fixture data for this date (snapshot from {generated})"
+        ),
+    }
 
 
 def snapshot_date(snapshot: Mapping[str, Any] | None) -> str:
@@ -120,7 +158,7 @@ def snapshot_date(snapshot: Mapping[str, Any] | None) -> str:
 
     matches = _matches_for_date(snapshot or load_snapshot(), None)
     if matches:
-        return str(matches[0].get("kickoff", ""))[:10]
+        return _utc_date_key(matches[0].get("kickoff"))
     return datetime.now(timezone.utc).date().isoformat()
 
 
@@ -162,32 +200,92 @@ def _odds_map(match_id: Any, snapshot: Mapping[str, Any]) -> dict[str, float]:
     return best
 
 
+def _skipped_team_rows(
+    match: Mapping[str, Any],
+    home: str,
+    away: str,
+    *,
+    model: Any = None,
+    config: Config | None = None,
+    teams: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Explain a fixture the model had to leave out, one row per missing team."""
+    cfg = config or CONFIG
+    minimum = int(cfg.min_team_matches)
+    rows: list[dict[str, Any]] = []
+    for team in teams or (home, away):
+        rows.append({
+            "team": team,
+            "home": home,
+            "away": away,
+            "fixture": f"{home} vs {away}",
+            "league": str(match.get("league") or match.get("league_code") or ""),
+            "kickoff": str(match.get("kickoff") or ""),
+            "reason": "no data, skipped",
+            "sample_size": int(getattr(model, "team_matches", {}).get(team, 0)) if model else 0,
+            "required_sample_size": minimum,
+        })
+    return rows
+
+
 def build_candidates(
     date: str | None,
     snapshot: Mapping[str, Any] | None = None,
     config: Config | None = None,
+    skipped_out: list[dict[str, Any]] | None = None,
 ) -> list[PickCandidate]:
     """One calibrated candidate per fixture with enough prior history."""
     from api.repository import load_snapshot
 
-    cfg = config
+    cfg = config or CONFIG
     snapshot = snapshot or load_snapshot()
     matches = _matches_for_date(snapshot, date)
     if not matches:
         return []
+    normalizer = TeamNormalizer(warn=False)
+    skipped = skipped_out if skipped_out is not None else []
+
+    def record_skip(
+        match: Mapping[str, Any],
+        home: str,
+        away: str,
+        *,
+        model: Any = None,
+        teams: Sequence[str] | None = None,
+    ) -> None:
+        skipped.extend(_skipped_team_rows(match, home, away, model=model, config=cfg, teams=teams))
+
     report = load_safe_report()
     tables = calibration_tables(report)
     if not tables:
         log.warning("No safe calibration tables; refusing to rank uncalibrated probabilities")
+        for match in matches:
+            record_skip(
+                match,
+                normalizer.normalize(match.get("home_team", "")),
+                normalizer.normalize(match.get("away_team", "")),
+            )
         return []
     history, _ = load_history_locally()
     if history.empty:
+        for match in matches:
+            record_skip(
+                match,
+                normalizer.normalize(match.get("home_team", "")),
+                normalizer.normalize(match.get("away_team", "")),
+            )
         return []
     as_of = _fit_as_of(matches)
     try:
         model = GoalModel(cfg).fit(history, as_of)
     except (ValueError, RuntimeError, KeyError) as exc:
         log.warning("Safe picks goal model not fitted: %s", exc)
+        for match in matches:
+            record_skip(
+                match,
+                normalizer.normalize(match.get("home_team", "")),
+                normalizer.normalize(match.get("away_team", "")),
+            )
         return []
     approvals = approved_markets(report)
     version = ""
@@ -195,13 +293,18 @@ def build_candidates(
         if isinstance(row, Mapping) and row.get("calibration_version"):
             version = str(row["calibration_version"])
             break
-    normalizer = TeamNormalizer(warn=False)
     base_cache: dict[str, dict[str, float]] = {}
     candidates: list[PickCandidate] = []
     for match in matches:
         home = normalizer.normalize(match.get("home_team", ""))
         away = normalizer.normalize(match.get("away_team", ""))
         if not model.can_predict(home, away):
+            minimum = int(cfg.min_team_matches)
+            missing = [
+                team for team in (home, away)
+                if int(getattr(model, "team_matches", {}).get(team, 0)) < minimum
+            ]
+            record_skip(match, home, away, model=model, teams=missing or [home, away])
             continue
         league = str(match.get("league") or match.get("league_code") or "")
         if league not in base_cache:
@@ -223,6 +326,7 @@ def build_candidates(
             )
         except (ValueError, RuntimeError, KeyError) as exc:
             log.warning("Safe analysis skipped for %s vs %s: %s", home, away, type(exc).__name__)
+            record_skip(match, home, away, model=model)
             continue
         candidates.append(PickCandidate(
             match=MatchRef(
@@ -238,13 +342,39 @@ def build_candidates(
     return candidates
 
 
+def _dedupe_skipped(rows: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    seen: set[tuple[str, str]] = set()
+    unique: list[dict[str, Any]] = []
+    for row in rows:
+        key = (str(row.get("team", "")), str(row.get("fixture", "")))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(dict(row))
+    return tuple(unique)
+
+
 def build_daily(
     date: str | None,
     snapshot: Mapping[str, Any] | None = None,
     config: Config | None = None,
 ) -> DailyPicks:
-    candidates = build_candidates(date, snapshot, config)
-    return pick_daily(candidates, date or datetime.now(timezone.utc).date().isoformat(), config)
+    from api.repository import load_snapshot
+
+    snapshot = snapshot or load_snapshot()
+    fixture = fixture_data_status(snapshot, date)
+    skipped: list[dict[str, Any]] = []
+    candidates = build_candidates(date, snapshot, config, skipped_out=skipped)
+    daily = pick_daily(
+        candidates,
+        date or datetime.now(timezone.utc).date().isoformat(),
+        config,
+        fixture_data=fixture,
+        skipped_teams=_dedupe_skipped(skipped),
+    )
+    if fixture["message"]:
+        daily = replace(daily, message=fixture["message"])
+    return daily
 
 
 def rows_from_daily(daily: DailyPicks) -> list[dict[str, Any]]:
@@ -308,7 +438,7 @@ def analyze_match(
     )
     if match is None:
         return None
-    candidates = build_candidates(str(match.get("kickoff", ""))[:10], snapshot, config)
+    candidates = build_candidates(_utc_date_key(match.get("kickoff")), snapshot, config)
     candidate = next(
         (row for row in candidates if str(row.match.match_id) == str(match_id)), None
     )
@@ -345,6 +475,7 @@ def market_pick_status() -> list[dict[str, Any]]:
             "market": market, "approved_for_picks": approved,
             "status": detail.get("status", "not_approved"),
             "reason": detail.get("reason", "No safe backtest verdict available."),
+            "plain_english": detail.get("plain_english", ""),
             "high_probability": detail.get("high_probability", {}),
             "calibration_version": detail.get("calibration_version", ""),
         })

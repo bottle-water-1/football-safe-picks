@@ -66,6 +66,10 @@ export function localDateISO(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export function utcDateISO(date: Date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
 export function addDaysISO(iso: string, days: number): string {
   const [year, month, day] = iso.split("-").map(Number);
   const date = new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1, 12);

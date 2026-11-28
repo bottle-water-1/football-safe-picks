@@ -37,8 +37,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Refresh historical CSVs (cached)
-        run: python -m engine.data.fetch_history
+      - name: Refresh current and previous season CSVs
+        run: python -m engine.data.fetch_history --recent
+
+      - name: Print history coverage and check freshness
+        run: python -m engine.data.import_history --summary --check-fresh --no-download
 
       - name: Import history and sanity stats
         run: python -m engine.data.import_history --no-download

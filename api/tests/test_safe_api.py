@@ -127,7 +127,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def test_safe_picks_returns_probability_fair_odds_and_reality_check(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    payload = client.get("/safe-picks").json()
+    payload = client.get(f"/safe-picks?date={DATE}").json()
     assert payload["date"] == DATE
     assert payload["message"] == ""
     assert len(payload["picks"]) == 1
@@ -140,8 +140,10 @@ def test_safe_picks_returns_probability_fair_odds_and_reality_check(
 
     monkeypatch.setattr(safe_service, "build_daily", lambda date, snap=None, cfg=None: _daily([]))
     empty = client.get("/safe-picks?date=2030-01-02").json()
-    assert empty["message"] == "No safe pick today"
+    assert empty["message"].startswith("No fixture data for this date (snapshot from ")
     assert empty["picks"] == []
+    assert empty["fixture_data"]["has_fixtures"] is False
+    assert empty["fixture_data"]["snapshot_from"] == "2030-01-01T00:00:00+00:00"
 
 
 def test_brief_and_market_pick_status(client: TestClient) -> None:
@@ -172,7 +174,7 @@ def test_research_note_validation_and_promotion(client: TestClient) -> None:
 
 
 def test_user_odds_played_settle_and_performance(client: TestClient) -> None:
-    pick_id = client.get("/safe-picks").json()["picks"][0]["id"]
+    pick_id = client.get(f"/safe-picks?date={DATE}").json()["picks"][0]["id"]
     assert client.put(
         f"/safe-picks/{pick_id}/odds", json={"odds": 1.30}
     ).status_code == 401

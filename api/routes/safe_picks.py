@@ -51,6 +51,7 @@ def _rows_from_daily(daily: Any) -> list[dict[str, Any]]:
 
 def _view(date: str) -> dict[str, Any]:
     snapshot = repository.load_snapshot()
+    fixture = safe_service.fixture_data_status(snapshot, date)
     stored = repository.load_safe_picks()
     meta = stored.get("meta", {}).get(date, {})
     existing = [
@@ -62,24 +63,33 @@ def _view(date: str) -> dict[str, Any]:
         combined = float(meta.get("combined_probability", 0.0))
         reality = meta.get("reality_check", {})
         message = str(meta.get("message", ""))
+        skipped = list(meta.get("skipped_teams", []))
     else:
         daily = safe_service.build_daily(date, snapshot, _config())
+        skipped = [dict(row) for row in daily.skipped_teams]
         meta = {
             "snapshot_generated_at": snapshot.get("generated_at"),
             "combined_probability": daily.combined_probability,
             "reality_check": dict(daily.reality_check),
             "message": daily.message,
+            "fixture_data": dict(daily.fixture_data),
+            "skipped_teams": skipped,
         }
         rows = repository.upsert_safe_picks(date, _rows_from_daily(daily), meta)
         combined = daily.combined_probability
         reality = daily.reality_check
         message = daily.message
+    if not rows and fixture["message"]:
+        message = fixture["message"]
     return {
         "date": date,
         "picks": [_decorate(row) for row in rows],
         "combined_probability": combined,
         "reality_check": reality,
         "message": message,
+        "fixture_data": fixture,
+        "skipped_teams": skipped,
+        "snapshot_from": fixture["snapshot_from"],
         # The UI uses this to judge entered prices without hardcoding a buffer.
         "odds_margin_buffer": float(_config().odds_margin_buffer),
     }
@@ -94,8 +104,8 @@ def _find_pick(pick_id: str) -> dict[str, Any]:
 
 @router.get("/safe-picks")
 def safe_picks(date: str | None = None) -> dict[str, Any]:
-    snapshot = repository.load_snapshot()
-    target = date or safe_service.snapshot_date(snapshot)
+    # Default to UTC today rather than silently replaying an older snapshot.
+    target = date or datetime.now(timezone.utc).date().isoformat()
     return _view(target)
 
 

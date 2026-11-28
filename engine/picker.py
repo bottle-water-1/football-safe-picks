@@ -7,7 +7,7 @@ counts. Nothing here lowers a threshold to fill the daily list.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, Protocol, Sequence
 
 from engine.analysis.features import FeatureValue
@@ -73,6 +73,8 @@ class DailyPicks:
     combined_probability: float
     reality_check: Mapping[str, Any]
     message: str = ""
+    fixture_data: Mapping[str, Any] = field(default_factory=dict)
+    skipped_teams: tuple[Mapping[str, Any], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +83,8 @@ class DailyPicks:
             "combined_probability": self.combined_probability,
             "reality_check": dict(self.reality_check),
             "message": self.message,
+            "fixture_data": dict(self.fixture_data),
+            "skipped_teams": [dict(row) for row in self.skipped_teams],
         }
 
 
@@ -207,7 +211,12 @@ def _choose_with_diversity(
 
 
 def pick_daily(
-    candidates: Sequence[PickCandidate], date: str, config: Config | None = None
+    candidates: Sequence[PickCandidate],
+    date: str,
+    config: Config | None = None,
+    *,
+    fixture_data: Mapping[str, Any] | None = None,
+    skipped_teams: Sequence[Mapping[str, Any]] = (),
 ) -> DailyPicks:
     """Build the ranked daily list, or the explicit no-pick state."""
     cfg = config or CONFIG
@@ -256,6 +265,8 @@ def pick_daily(
             date=date, picks=(), combined_probability=0.0,
             reality_check=reality_check(()),
             message="No safe pick today",
+            fixture_data=dict(fixture_data or {}),
+            skipped_teams=tuple(dict(row) for row in skipped_teams),
         )
 
     selected = _choose_with_diversity(
@@ -266,4 +277,6 @@ def pick_daily(
         picks=tuple(selected),
         combined_probability=accumulator_probability(selected),
         reality_check=reality_check(selected),
+        fixture_data=dict(fixture_data or {}),
+        skipped_teams=tuple(dict(row) for row in skipped_teams),
     )

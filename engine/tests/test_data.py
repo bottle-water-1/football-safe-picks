@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -11,7 +12,7 @@ import pytest
 
 from engine.data.clean import TeamNormalizer, UnmatchedTeamWarning, load_history_csv, normalize_key
 from engine.data.fetch_history import season_code, season_label
-from engine.data.import_history import sanity_stats
+from engine.data.import_history import check_history_freshness, history_summary, sanity_stats
 
 
 def make_csv(path: Path, rows: list[dict[str, object]]) -> Path:
@@ -132,3 +133,25 @@ def test_backtest_loaders_tolerate_missing_local_history(
         matches, odds = loader()
         assert matches.empty
         assert odds.empty
+
+
+def test_history_freshness_guard_rejects_stale_in_season_data(tmp_path: Path) -> None:
+    csv_path = make_csv(tmp_path / "2026" / "E0.csv", [
+        {"Date": "25/11/2026", "HomeTeam": "Home FC", "AwayTeam": "Away FC", "FTHG": 1, "FTAG": 0},
+    ])
+    summary = history_summary([csv_path])
+    assert summary["seasons"] == ["2026-27"]
+    assert summary["newest_by_league"] == {"E0": "2026-11-25"}
+
+    now = datetime(2026, 11, 27, tzinfo=timezone.utc)
+    result = check_history_freshness(summary, now=now)
+    assert result["fresh"] is True
+    assert result["age_days"] == 2
+
+    stale = {"newest_by_league": {"E0": "2026-11-01"}}
+    with pytest.raises(RuntimeError, match="History is stale"):
+        check_history_freshness(stale, now=now)
+
+    # The June break is exempt; a stale file must not fail then.
+    june = datetime(2026, 6, 20, tzinfo=timezone.utc)
+    assert check_history_freshness(stale, now=june)["fresh"] is True

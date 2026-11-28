@@ -652,3 +652,53 @@ to the real frontend origin. Live injuries, lineups, suspensions and tactics are
 free tier, so manual research is still required; API-Football's free tier rejects the current season,
 so the Odds API event fallback is used. V1 still has no approved market and `/value-bets` correctly
 returns `[]`.
+
+---
+
+## Data freshness, Supabase-first snapshots, UTC filtering and held-out approvals
+
+**Built:** `engine/data/fetch_history.py` can force-refresh the current and previous football-data
+seasons (`--recent`) and knows when a season is active. The daily workflow now prints the seasons in
+the local history and the newest match date per league, then fails when the newest match is more than
+14 days old during the season. `HISTORY_LEAGUES` includes `SP2`, `D2`, `I2` and `F2` so promoted clubs
+carry prior history; a team still below `min_team_matches` is reported as **no data, skipped** rather
+than silently dropped.
+
+`api/repository.py` now reads Supabase first and treats the local `snapshot.json` as an offline
+fallback only. Supabase match/team/league ids are mapped back to names and codes, and both the API
+and the daily job publish `snapshot_generated_at`, `snapshot_source` and `snapshot_date` to the
+`settings` table. Safe Picks date filtering parses and converts every kickoff to UTC before choosing
+the date. A date with no fixtures now says
+**No fixture data for this date (snapshot from …)** instead of **No safe pick today**; the UI adds a
+UTC Today button, a Latest fixture date button and a skipped-teams card.
+
+Safe-market approval now uses only the held-out seasons (`2025-26` and `2026-27`), reports a 95%
+Wilson interval on the held-out hit rate, and surfaces the plain-English approval text on Model
+health. The betting thresholds are unchanged: `min_safe_prob=0.80`, `min_fair_odds=1.12`,
+`approval_min_n=300`, `approval_max_gap=0.03`, `min_pick_sample_size=20`. Research mode remains `A`,
+ManualProvider remains the only research input, corners/BTTS stay disabled, and fair odds remain
+`1 / probability`.
+
+**Checks:**
+- Refreshed local history: **80 CSV files, 28,039 matches, ~1,515,333 odds rows**. Seasons in the
+  job history: `2019-20` through `2026-27`. Newest match per league (UTC): `D1 2026-11-22`,
+  `D2 2026-11-22`, `E0 2026-11-23`, `E1 2026-11-25`, `F1 2026-11-22`, `F2 2026-11-23`,
+  `I1 2026-11-23`, `I2 2026-11-25`, `SP1 2026-11-23`, `SP2 2026-11-23`.
+- `python -m pytest engine/tests api/tests -p no:warnings --tb=short` → **101 passed**.
+  New tests cover freshness gating, UTC date filtering, missing-fixture wording, skipped teams,
+  holdout-only approval, Wilson intervals, Supabase-first snapshot loading and published snapshot
+  metadata.
+- `npx.cmd tsc --noEmit` → clean; `npm.cmd run build` → **PASS** (13 static pages).
+- Local Supabase-first smoke: `source=supabase`,
+  `generated_at=2026-11-26T15:43:30.935086+00:00`, 5 fixtures on `2026-11-27` and 20 on
+  `2026-11-28`. The five raw UTC kickoffs on `2026-11-27` were
+  `2026-11-27T19:30:00+00:00`, `2026-11-27T19:45:00+00:00`, `2026-11-27T19:45:00+00:00`,
+  `2026-11-27T20:00:00+00:00` and `2026-11-27T20:00:00+00:00`; all were selected for that UTC date.
+  The missing-date message used the snapshot timestamp, and the live slate produced two provisional
+  picks (Werder Bremen vs Borussia Monchengladbach, `totals over_1.5`, `0.80205`; Venezia vs Bologna,
+  `double chance 12`, `0.813016`) with Racing Santander reported as `no data, skipped`.
+
+**Pending:** the refreshed `python -m engine.safe_backtest` run with the 80-CSV history and two held-out
+seasons is still regenerating `data/processed/safe_backtest.json`. Its approvals, intervals and
+Supabase write result will be appended here. The hosted `daily-update` run on the new commit is also
+owner-side (no local `gh` token); its verification will be appended after the owner dispatches it.

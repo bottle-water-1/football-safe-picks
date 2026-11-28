@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import pandas as pd
 
 from engine.config import CONFIG, PROCESSED_DIR, Config
 from engine.data.clean import HistoryFrame, TeamNormalizer, load_all_history
-from engine.data.fetch_history import download_history
+from engine.data.fetch_history import cached_path, download_history, season_is_active
 from engine.db import db, is_available
 from engine.logging_config import get_logger
 
@@ -22,9 +22,13 @@ LEAGUE_INFO = {
     "E0": ("Premier League", "England"),
     "E1": ("Championship", "England"),
     "SP1": ("La Liga", "Spain"),
+    "SP2": ("Segunda Division", "Spain"),
     "D1": ("Bundesliga", "Germany"),
+    "D2": ("2. Bundesliga", "Germany"),
     "I1": ("Serie A", "Italy"),
+    "I2": ("Serie B", "Italy"),
     "F1": ("Ligue 1", "France"),
+    "F2": ("Ligue 2", "France"),
     "UCL": ("UEFA Champions League", "Europe"),
     "UEL": ("UEFA Europa League", "Europe"),
     "UECL": ("UEFA Europa Conference League", "Europe"),
@@ -256,15 +260,106 @@ def import_history(
     return stats
 
 
+def history_summary(
+    paths: list[Path] | None = None, config: Config | None = None
+) -> dict[str, Any]:
+    """Seasons present and the newest match date per league in the CSV history."""
+    cfg = config or CONFIG
+    paths = paths or download_history(config=cfg)
+    frame = load_all_history(paths, normalizer=TeamNormalizer(warn=False), config=cfg)
+    matches = frame.matches
+    if matches.empty or "kickoff" not in matches.columns:
+        return {"seasons": [], "newest_by_league": {}}
+    kickoff = pd.to_datetime(matches["kickoff"], utc=True, errors="coerce")
+    frame = matches.assign(_kickoff=kickoff).dropna(subset=["_kickoff"])
+    newest = (
+        frame.groupby("league_code")["_kickoff"].max().dt.date.astype(str).to_dict()
+        if not frame.empty else {}
+    )
+    return {
+        "seasons": sorted(str(value) for value in frame["season"].dropna().unique()),
+        "newest_by_league": {str(k): str(v) for k, v in sorted(newest.items())},
+    }
+
+
+def cached_history_paths(
+    leagues: Sequence[str] | None = None,
+    seasons: Sequence[str] | None = None,
+    config: Config | None = None,
+) -> list[Path]:
+    """Existing local CSVs only; useful for tests and offline checks."""
+    cfg = config or CONFIG
+    paths = [
+        cached_path(league, season)
+        for season in (seasons or cfg.history_seasons)
+        for league in (leagues or cfg.history_leagues)
+    ]
+    return [path for path in paths if path.exists()]
+
+
+def check_history_freshness(
+    summary: Mapping[str, Any],
+    now: datetime | None = None,
+    max_age_days: int = 14,
+) -> dict[str, Any]:
+    """Fail when the season is active and the newest match is too old."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    dates = [date.fromisoformat(value) for value in summary.get("newest_by_league", {}).values()]
+    if not dates:
+        raise RuntimeError("No history CSVs were loaded; cannot check freshness")
+    newest = max(dates)
+    age_days = (moment.date() - newest).days
+    active = season_is_active(moment)
+    fresh = (not active) or age_days <= max_age_days
+    result = {
+        "newest_match": newest.isoformat(),
+        "age_days": age_days,
+        "season_active": active,
+        "max_age_days": max_age_days,
+        "fresh": fresh,
+    }
+    if not fresh:
+        raise RuntimeError(
+            f"History is stale during the season: newest match {newest.isoformat()} "
+            f"is {age_days} days old (limit {max_age_days})."
+        )
+    return result
+
+
+def _print_history_summary(summary: dict[str, Any]) -> None:
+    print("Seasons in history: " + ", ".join(summary["seasons"]))
+    print("Newest match per league (UTC):")
+    for league, value in summary["newest_by_league"].items():
+        print(f"  {league}: {value}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--leagues", default=",".join(CONFIG.history_leagues))
     parser.add_argument("--seasons", default=",".join(CONFIG.history_seasons))
     parser.add_argument("--local-only", action="store_true", help="skip Supabase and write CSVs")
     parser.add_argument("--no-download", action="store_true", help="use cached CSVs only")
+    parser.add_argument("--summary", action="store_true", help="print season coverage and exit")
+    parser.add_argument(
+        "--check-fresh", action="store_true",
+        help="with --summary, fail if the newest match is over 14 days old in season",
+    )
     args = parser.parse_args()
     leagues = [x.strip() for x in args.leagues.split(",") if x.strip()]
     seasons = [x.strip() for x in args.seasons.split(",") if x.strip()]
+    if args.summary:
+        paths = cached_history_paths(leagues, seasons) if args.no_download else download_history(leagues, seasons)
+        summary = history_summary(paths)
+        _print_history_summary(summary)
+        if args.check_fresh:
+            check = check_history_freshness(summary)
+            print(
+                f"Freshness: newest match {check['newest_match']} "
+                f"({check['age_days']} day(s) old, season_active={check['season_active']})"
+            )
+        return
     paths = None if args.no_download else download_history(leagues, seasons)
     import_history(paths, use_db=not args.local_only)
 

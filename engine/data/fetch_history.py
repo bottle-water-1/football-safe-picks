@@ -10,6 +10,7 @@ import argparse
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -34,6 +35,28 @@ def season_label(season: str) -> str:
     except (TypeError, ValueError):
         return str(season)
     return f"{start}-{str(start + 1)[-2:]}"
+
+
+def current_season_year(now: datetime | None = None) -> int:
+    """Football-data season year: 2026 means 2026-27, active from July."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.year if moment.month >= 7 else moment.year - 1
+
+
+def recent_seasons(now: datetime | None = None) -> list[str]:
+    """Current and previous football-data seasons, newest first."""
+    current = current_season_year(now)
+    return [str(current), str(current - 1)]
+
+
+def season_is_active(now: datetime | None = None) -> bool:
+    """True outside the June break, when a 14-day freshness check applies."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.month >= 7 or moment.month <= 5
 
 
 def cached_path(league: str, season: str, dest: Path = RAW_DIR) -> Path:
@@ -104,19 +127,39 @@ def download_history(
     return paths
 
 
+def refresh_recent_seasons(
+    leagues: Sequence[str] | None = None,
+    dest: Path = RAW_DIR,
+    config: Config | None = None,
+) -> list[Path]:
+    """Re-download the current and previous season before every daily run."""
+    cfg = config or CONFIG
+    seasons = recent_seasons()
+    log.info("Refreshing current/previous seasons %s (forced)", ",".join(seasons))
+    return download_history(leagues, seasons, dest, cfg, force=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--leagues", default=",".join(CONFIG.history_leagues))
     parser.add_argument("--seasons", default=",".join(CONFIG.history_seasons))
     parser.add_argument("--dest", default=str(RAW_DIR))
     parser.add_argument("--force", action="store_true", help="re-download cached files")
-    args = parser.parse_args()
-    paths = download_history(
-        [x.strip() for x in args.leagues.split(",") if x.strip()],
-        [x.strip() for x in args.seasons.split(",") if x.strip()],
-        Path(args.dest),
-        force=args.force,
+    parser.add_argument(
+        "--recent", action="store_true",
+        help="force-refresh the current and previous season CSVs",
     )
+    args = parser.parse_args()
+    leagues = [x.strip() for x in args.leagues.split(",") if x.strip()]
+    if args.recent:
+        paths = refresh_recent_seasons(leagues, Path(args.dest))
+    else:
+        paths = download_history(
+            leagues,
+            [x.strip() for x in args.seasons.split(",") if x.strip()],
+            Path(args.dest),
+            force=args.force,
+        )
     print(f"Downloaded/cached {len(paths)} CSV files")
 
 

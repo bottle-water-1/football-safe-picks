@@ -560,6 +560,17 @@ def persist_snapshot(snapshot: Mapping[str, Any], config: Config) -> bool:
         client.insert("odds", odds_rows, upsert=True, on_conflict="match_id,bookmaker,market,selection,line,is_closing")
         client.insert("predictions", prediction_rows)
         client.insert("value_bets", bet_rows)
+        # Publish the snapshot timestamp so the API can report "snapshot from …"
+        # from Supabase instead of guessing from row created_at values.
+        kickoff_days = [
+            day for row in snapshot.get("matches", [])
+            if (day := safe_service._utc_date_key(row.get("kickoff")))
+        ]
+        client.insert("settings", [
+            {"key": "snapshot_generated_at", "value": str(snapshot.get("generated_at", ""))},
+            {"key": "snapshot_source", "value": str(snapshot.get("source", ""))},
+            {"key": "snapshot_date", "value": max(kickoff_days) if kickoff_days else ""},
+        ], upsert=True, on_conflict="key")
         log.info("Mirrored %d odds, %d predictions and %d value bets to Supabase",
                  len(odds_rows), len(prediction_rows), len(bet_rows))
         return True

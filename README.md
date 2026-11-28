@@ -6,7 +6,9 @@ The V1 value-bet finder stays available but is no longer the goal of the product
 
 A phone-first app that estimates football match probabilities and ranks **value bets** by edge.
 It never promises an outcome: when nothing passes the rules, the home screen says
-**No safe pick today**. Paper trading only — no real money.
+**No safe pick today**. When the selected UTC date has no fixtures in the live Supabase snapshot,
+it says **No fixture data for this date (snapshot from …)** instead. Paper trading only — no real
+money.
 
 > Estimates, not guarantees. Betting can lose money. Only use money you can afford to lose.
 
@@ -24,7 +26,10 @@ It never promises an outcome: when nothing passes the rules, the home screen say
    price and its result. The daily job also settles past picks automatically when real results are
    available; the **Mark won/lost/void** buttons remain as a manual fallback.
 6. If no candidate passes the gates, the home screen says **No safe pick today** and nothing is
-   weakened to fill the list.
+   weakened to fill the list. Teams without enough history are listed as **no data, skipped**.
+7. Supabase is the app's source of truth; the local `snapshot.json` is only an offline fallback.
+   Date filtering is done in UTC. If the selected UTC date has no fixtures, the app shows
+   **No fixture data for this date (snapshot from …)** rather than blaming the betting rules.
 
 ## What is built
 
@@ -107,7 +112,9 @@ Direct Postgres connections are not required; the Python code uses Supabase's fr
 ### 3. History, models, daily snapshot
 
 ```bash
-python -m engine.data.fetch_history
+python -m engine.data.fetch_history                  # all configured leagues/seasons (cached)
+python -m engine.data.fetch_history --recent         # force-refresh current + previous season daily
+python -m engine.data.import_history --summary --check-fresh --no-download
 python -m engine.data.import_history --no-download   # prints row counts and missing values
 python -m engine.backtest                            # monthly walk-forward; writes verdicts + simulated history picks
 python -m engine.safe_backtest                       # annual Safe Picks replay, calibration and approvals
@@ -123,6 +130,9 @@ Reruns preserve manual odds, played marks and results by match/market/selection/
 longer qualify are kept as `superseded` only when the owner has already interacted with them.
 If no live fixtures are available, `run_daily` writes a snapshot with
 `"source": "historical-demo"` using the last real CSV matchday. It does **not** invent future fixtures.
+The API reads Supabase first and publishes the snapshot timestamp there, so a stale local file can
+never masquerade as today's live data. History includes second divisions so promoted clubs have
+prior matches; teams still below the minimum sample size are reported as skipped.
 
 ### 4. Frontend
 
@@ -159,10 +169,11 @@ Tracker, Match analysis, Model health and Advanced screens.
 
 ## Automation
 
-- `.github/workflows/daily_update.yml` runs twice daily: cached CSV refresh, import, optional
-  honest V1 backtest (`RUN_BACKTEST=true`), Safe-market calibration and approvals (unless
-  `RUN_SAFE_BACKTEST=false`), then `run_daily` to store Safe Picks and settle past results.
-  It uploads `snapshot.json`, `safe_backtest.json` and `safe_picks.json` for inspection.
+- `.github/workflows/daily_update.yml` runs twice daily: forced refresh of the current and previous
+  season CSVs, a printed freshness check that fails when the newest match is over 14 days old during
+  the season, import, optional honest V1 backtest (`RUN_BACKTEST=true`), Safe-market calibration and
+  approvals (unless `RUN_SAFE_BACKTEST=false`), then `run_daily` to store Safe Picks and settle past
+  results. It uploads `snapshot.json`, `safe_backtest.json` and `safe_picks.json` for inspection.
   All steps receive the Supabase and data-provider secrets from repository secrets.
 - `.github/workflows/keepalive.yml` pings Supabase every three days.
 - Add the same keys as GitHub Actions secrets. Secrets are never committed.
@@ -172,12 +183,12 @@ Tracker, Match analysis, Model health and Advanced screens.
 - BTTS and corners often have no bookmaker odds in the free CSVs. They are reported as
   `experimental` with calibration/log loss only — no invented ROI.
 - No-lookahead is enforced with strict `kickoff < as_of` filters and at least 8 past matches per team.
-- The final season is held out from tuning and reported separately. Set `HOLDOUT_SEASONS=2024` to
-  hold out the `2024-25` season; matching uses the season start year. Walk-forward refits monthly by
-  default (`BACKTEST_FREQUENCY=M`).
-- Safe markets are approved only when walk-forward calibration has at least 300 observations and
-  held-out actual results within 3 percentage points of predicted in the 0.80+ bucket. Unapproved
-  markets are never ranked.
+- The latest seasons are held out from tuning and reported separately. The default is
+  `HOLDOUT_SEASONS=2025,2026` (`2025-26` and `2026-27`); matching uses the season start year.
+  Walk-forward refits annually by default for Safe Picks (`SAFE_BACKTEST_FREQUENCY=YS`).
+- Safe markets are approved only on the held-out seasons: at least 300 observations in the 0.80+
+  bucket with actual results within 3 percentage points of predicted. The report also shows a 95%
+  Wilson interval on the held-out hit rate. Unapproved markets are never ranked.
 - Live injuries, lineups, suspensions and tactics are not available on the free data tier. That is
   why picks stay Provisional until you paste a manual research note.
 - The daily top-3 replay is hypothetical: no research, no placed bets and almost no historical

@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { useApiData } from "@/hooks/use-api";
 import { apiGet, apiPostProtected, apiPutProtected, errorMessage } from "@/lib/api";
-import { formatKickoff, formatOdds, formatPercent, localDateISO, toNumber } from "@/lib/format";
+import { formatKickoff, formatOdds, formatPercent, toNumber, utcDateISO } from "@/lib/format";
 import {
   isFinalPick,
   localOddsVerdict,
@@ -26,7 +26,7 @@ import {
   safeMarketLabel,
   safeSelectionLabel,
 } from "@/lib/safe";
-import type { OddsVerdict, SafePick, SafePicksResponse } from "@/lib/types";
+import type { OddsVerdict, SafePick, SafePicksResponse, SkippedTeam } from "@/lib/types";
 
 function PickCard({
   pick,
@@ -210,6 +210,32 @@ function PickCard({
   );
 }
 
+function SkippedTeams({ rows }: { rows: SkippedTeam[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <Card className="mt-4 border-amber-200 dark:border-amber-900">
+      <p className="text-sm font-bold text-amber-900 dark:text-amber-200">No data, skipped</p>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+        These teams do not have enough history in the frozen model, so their fixtures were
+        left out rather than estimated from thin data.
+      </p>
+      <ul className="mt-2 space-y-1 text-sm">
+        {rows.map((row, index) => (
+          <li key={`${String(row.team)}-${String(row.fixture ?? "")}-${index}`}>
+            <strong>{row.team}</strong> — no data, skipped
+            <span className="ml-1 text-xs text-slate-500 dark:text-slate-400">
+              {row.fixture}{row.league ? ` · ${row.league}` : ""}
+              {typeof row.sample_size === "number"
+                ? ` · n=${row.sample_size}/${row.required_sample_size ?? "?"}`
+                : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function SafePicksClient() {
   const [date, setDate] = useState("");
   const { data, loading, error, retry } = useApiData<SafePicksResponse>(
@@ -218,6 +244,9 @@ export function SafePicksClient() {
   );
   const picks = data?.picks ?? [];
   const hasProvisional = picks.some((pick) => !isFinalPick(pick));
+  const fixture = data?.fixture_data;
+  const skipped = data?.skipped_teams ?? [];
+  const missingFixture = Boolean(fixture?.message);
 
   return (
     <>
@@ -238,11 +267,16 @@ export function SafePicksClient() {
           />
         </label>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={() => setDate(localDateISO())} className={secondaryButtonClassName}>
-            Today
+          <button type="button" onClick={() => setDate(utcDateISO())} className={secondaryButtonClassName}>
+            Today (UTC)
           </button>
-          <button type="button" onClick={() => setDate("")} className={secondaryButtonClassName}>
-            Latest snapshot
+          <button
+            type="button"
+            onClick={() => setDate(fixture?.latest_fixture_date ?? "")}
+            disabled={!fixture?.latest_fixture_date}
+            className={secondaryButtonClassName}
+          >
+            Latest fixture date
           </button>
           <Link href="/research" className={secondaryButtonClassName}>
             Research brief
@@ -257,12 +291,28 @@ export function SafePicksClient() {
         <>
           <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
             {data.date} · {picks.length} high-probability pick{picks.length === 1 ? "" : "s"}
+            {fixture?.snapshot_from ? ` · snapshot from ${fixture.snapshot_from}` : ""}
           </p>
+
+          {missingFixture ? (
+            <Card className="mb-4 border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40">
+              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                {fixture?.message}
+              </p>
+              <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                Source: {fixture?.snapshot_source ?? "unknown"}
+                {fixture?.latest_fixture_date
+                  ? ` · newest fixture date ${fixture.latest_fixture_date}`
+                  : ""}
+              </p>
+            </Card>
+          ) : null}
 
           {picks.length === 0 ? (
             <EmptyState title={data.message || "No safe pick today"}>
-              No candidate passed the probability, sample-size and market-approval gates in this
-              snapshot. Nothing is weakened just to fill the list.
+              {missingFixture
+                ? "No fixtures were available for this UTC date. Nothing is weakened just to fill the list."
+                : "No candidate passed the probability, sample-size and market-approval gates in this snapshot. Nothing is weakened just to fill the list."}
             </EmptyState>
           ) : (
             <>
@@ -305,6 +355,8 @@ export function SafePicksClient() {
               hasPicks={false}
             />
           ) : null}
+
+          <SkippedTeams rows={skipped} />
 
           <div className="mt-6 flex flex-wrap gap-2">
             <Link href="/tracker" className={secondaryButtonClassName}>Pick tracker</Link>

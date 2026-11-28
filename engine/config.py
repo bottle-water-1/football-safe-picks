@@ -78,9 +78,12 @@ class Config:
     bankroll: float = _env_float("BANKROLL", 1000.0)
 
     # History and data collection.
-    history_leagues: tuple[str, ...] = tuple(_env_list("HISTORY_LEAGUES", "E0,E1,SP1,D1,I1,F1"))
+    # Include second divisions so promoted clubs have prior history.
+    history_leagues: tuple[str, ...] = tuple(
+        _env_list("HISTORY_LEAGUES", "E0,E1,SP1,SP2,D1,D2,I1,I2,F1,F2")
+    )
     history_seasons: tuple[str, ...] = tuple(
-        _env_list("HISTORY_SEASONS", "2019,2020,2021,2022,2023,2024")
+        _env_list("HISTORY_SEASONS", "2019,2020,2021,2022,2023,2024,2025,2026")
     )
     min_team_matches: int = _env_int("MIN_TEAM_MATCHES", 8)
     history_pick_limit: int = _env_int("HISTORY_PICK_LIMIT", 2000)
@@ -106,7 +109,7 @@ class Config:
 
     # Backtesting.
     backtest_frequency: str = os.getenv("BACKTEST_FREQUENCY", "M")
-    holdout_seasons: tuple[str, ...] = tuple(_env_list("HOLDOUT_SEASONS", "2024"))
+    holdout_seasons: tuple[str, ...] = tuple(_env_list("HOLDOUT_SEASONS", "2025,2026"))
     margin_removal: str = os.getenv("MARGIN_REMOVAL", "proportional")  # or "shin"
 
     # Live data quota protection and free-tier scope.

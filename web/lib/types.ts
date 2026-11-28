@@ -224,12 +224,40 @@ export interface RealityCheck {
   [key: string]: unknown;
 }
 
+export interface FixtureDataStatus {
+  requested_date?: string;
+  latest_fixture_date?: string | null;
+  fixture_count?: number;
+  snapshot_from?: string;
+  snapshot_source?: string;
+  has_fixtures?: boolean;
+  stale?: boolean;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface SkippedTeam {
+  team: string;
+  home?: string;
+  away?: string;
+  fixture?: string;
+  league?: string;
+  kickoff?: string;
+  reason: string;
+  sample_size?: number;
+  required_sample_size?: number;
+  [key: string]: unknown;
+}
+
 export interface SafePicksResponse {
   date: string;
   picks: SafePick[];
   combined_probability: number;
   reality_check: RealityCheck;
   message: string;
+  fixture_data?: FixtureDataStatus;
+  skipped_teams?: SkippedTeam[];
+  snapshot_from?: string;
   odds_margin_buffer?: number;
   [key: string]: unknown;
 }
@@ -288,6 +316,7 @@ export interface SafeMarketHealth {
   approved_for_picks: boolean;
   status: string;
   reason?: string;
+  plain_english?: string;
   calibration_version?: string;
   n_samples?: number;
   calibration_method?: string;

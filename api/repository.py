@@ -37,22 +37,78 @@ def empty_snapshot() -> dict[str, Any]:
     }
 
 
+def _as_utc(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if not parsed.tzinfo:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _newest_timestamp(rows: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> datetime | None:
+    values = [
+        parsed for row in rows for key in keys
+        if (parsed := _as_utc(row.get(key))) is not None
+    ]
+    return max(values) if values else None
+
+
 def _db_snapshot() -> dict[str, Any] | None:
     if not is_available():
         return None
     try:
         client = db()
-        matches = client.select("matches", order="kickoff.desc", limit=1000)
+        teams = {
+            int(row["id"]): str(row["name"])
+            for row in client.select("teams", columns="id,name", limit=5000)
+        }
+        leagues = {
+            int(row["id"]): str(row.get("code") or row.get("name") or row["id"])
+            for row in client.select("leagues", columns="id,code,name", limit=500)
+        }
+        raw_matches = client.select("matches", order="kickoff.desc", limit=1000)
+        matches: list[dict[str, Any]] = []
+        for row in raw_matches:
+            item = dict(row)
+            home_id = int(item["home_team_id"]) if item.get("home_team_id") is not None else None
+            away_id = int(item["away_team_id"]) if item.get("away_team_id") is not None else None
+            league_id = int(item["league_id"]) if item.get("league_id") is not None else None
+            item["home_team"] = teams.get(home_id, item.get("home_team") or str(home_id or ""))
+            item["away_team"] = teams.get(away_id, item.get("away_team") or str(away_id or ""))
+            item["league"] = leagues.get(league_id, item.get("league") or str(league_id or ""))
+            matches.append(item)
+        predictions = client.select("predictions", order="created_at.desc", limit=10000)
+        odds = client.select("odds", limit=20000)
+        value_bets = client.select("value_bets", order="created_at.desc", limit=1000)
+        paper_bets = client.select("paper_bets", order="placed_at.desc", limit=1000)
+        settings = {
+            str(row["key"]): row.get("value")
+            for row in client.select("settings", limit=500)
+        }
+        generated = settings.get("snapshot_generated_at") or settings.get("generated_at")
+        if not generated:
+            latest = _newest_timestamp(
+                odds, ("captured_at", "created_at")
+            ) or _newest_timestamp(
+                predictions + value_bets, ("created_at",)
+            ) or _newest_timestamp(
+                paper_bets, ("placed_at", "created_at")
+            ) or _newest_timestamp(matches, ("kickoff",))
+            generated = latest.isoformat() if latest else datetime.now(timezone.utc).isoformat()
         return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": str(generated).strip('"'),
             "source": "supabase",
             "matches": matches,
-            "predictions": client.select("predictions", order="created_at.desc", limit=10000),
-            "odds": client.select("odds", limit=20000),
-            "value_bets": client.select("value_bets", order="created_at.desc", limit=1000),
-            "paper_bets": client.select("paper_bets", order="placed_at.desc", limit=1000),
+            "predictions": predictions,
+            "odds": odds,
+            "value_bets": value_bets,
+            "paper_bets": paper_bets,
             "market_status": {r["market"]: r for r in client.select("market_status")},
-            "settings": {r["key"]: r["value"] for r in client.select("settings")},
+            "settings": settings,
         }
     except Exception as exc:
         log.warning("Could not read Supabase snapshot: %s", type(exc).__name__)
@@ -71,15 +127,17 @@ def load_market_status() -> dict[str, Any] | None:
 
 
 def load_snapshot() -> dict[str, Any]:
-    snapshot: dict[str, Any] | None = None
-    if SNAPSHOT_PATH.exists():
+    # Supabase is the source of truth. The local file is a fallback for offline
+    # use only; it must never shadow a live hosted snapshot.
+    snapshot: dict[str, Any] | None = _db_snapshot()
+    if snapshot is None and SNAPSHOT_PATH.exists():
         try:
             data = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 snapshot = data
         except Exception as exc:
             log.warning("Snapshot file unreadable: %s", type(exc).__name__)
-    snapshot = snapshot or _db_snapshot() or empty_snapshot()
+    snapshot = snapshot or empty_snapshot()
     # The backtest owns verdicts, so its dedicated file wins over the copy
     # embedded in a daily snapshot generated before the latest backtest.
     statuses = load_market_status()
@@ -294,6 +352,19 @@ def save_snapshot(snapshot: Mapping[str, Any], path: Path | None = None) -> Path
     target.parent.mkdir(parents=True, exist_ok=True)
     with _LOCK:
         target.write_text(json.dumps(dict(snapshot), indent=2, default=str), encoding="utf-8")
+    if is_available():
+        try:
+            kicks = [
+                str(row.get("kickoff"))[:10] for row in snapshot.get("matches", [])
+                if row.get("kickoff")
+            ]
+            db().insert("settings", [
+                {"key": "snapshot_generated_at", "value": str(snapshot.get("generated_at", ""))},
+                {"key": "snapshot_source", "value": str(snapshot.get("source", ""))},
+                {"key": "snapshot_date", "value": max(kicks) if kicks else ""},
+            ], upsert=True, on_conflict="key")
+        except Exception as exc:
+            log.warning("Could not publish snapshot metadata to Supabase: %s", type(exc).__name__)
     return target
 
 

@@ -2,9 +2,9 @@
 
 This is the honesty gate. Every forecast is made from a model and feature
 snapshot frozen at the start of its period (``kickoff < as_of`` only). The final
-season is held out. Calibration is fitted on validation forecasts alone, then
+seasons are held out. Calibration is fitted on validation forecasts alone, then
 applied to both validation and held-out rows. A market is only approved for
-picks when its high-probability bucket is accurate on both samples.
+picks when its high-probability bucket is accurate on the held-out seasons.
 
 The module writes a full JSON report locally and, when Supabase is reachable,
 persists calibration tables and market approval rows to the V2 schema.
@@ -13,6 +13,7 @@ persists calibration tables and market approval rows to the V2 schema.
 from __future__ import annotations
 
 import json
+import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -511,6 +512,17 @@ def bucket_stats(
             for market, splits in result.items()}
 
 
+def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval for a binomial hit rate."""
+    if n <= 0:
+        return None
+    p = successes / n
+    denominator = 1.0 + z * z / n
+    centre = (p + z * z / (2 * n)) / denominator
+    half = (z / denominator) * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 def high_probability_stats(
     forecasts: Iterable[SafeForecast], config: Config | None = None
 ) -> dict[str, Any]:
@@ -523,9 +535,11 @@ def high_probability_stats(
         return {"count": 0, "predicted": None, "actual": None, "gap": None}
     predicted = sum(row.calibrated_prob or 0.0 for row in rows) / len(rows)
     actual = sum(float(row.won) for row in rows) / len(rows)
+    interval = wilson_interval(int(sum(float(row.won) for row in rows)), len(rows))
     return {
         "count": len(rows), "predicted": predicted, "actual": actual,
         "gap": actual - predicted,
+        "interval_95": list(interval) if interval else None,
     }
 
 
@@ -556,38 +570,42 @@ def market_approval(
     *,
     has_calibration: bool = True,
 ) -> dict[str, Any]:
-    """Apply the >= 0.80 bucket gate. Never loosen it to force an approval."""
+    """Apply the >= 0.80 bucket gate on held-out seasons only.
+
+    Validation forecasts fit the calibration; using them again for approval
+    would reward the same data twice.
+    """
     cfg = config or CONFIG
     reasons: list[str] = []
     if not has_calibration:
         reasons.append("no calibration table")
-    for name, stats in (("validation", validation), ("holdout", holdout)):
-        count = int(stats.get("count") or 0)
-        gap = stats.get("gap")
-        predicted, actual = stats.get("predicted"), stats.get("actual")
-        if count < int(cfg.approval_min_n):
-            reasons.append(f"{name} n={count} below {cfg.approval_min_n}")
-        if predicted is None or actual is None or gap is None:
-            reasons.append(f"{name} has no high-probability forecasts")
-            continue
+    count = int(holdout.get("count") or 0)
+    gap = holdout.get("gap")
+    predicted, actual = holdout.get("predicted"), holdout.get("actual")
+    if count < int(cfg.approval_min_n):
+        reasons.append(f"holdout n={count} below {cfg.approval_min_n}")
+    if predicted is None or actual is None or gap is None:
+        reasons.append("holdout has no high-probability forecasts")
+    else:
         if abs(float(gap)) > float(cfg.approval_max_gap) + FLOAT_TOLERANCE:
             reasons.append(
-                f"{name} gap={float(gap):.3f} exceeds {cfg.approval_max_gap:.3f}"
+                f"holdout gap={float(gap):.3f} exceeds {cfg.approval_max_gap:.3f}"
             )
         if float(actual) < float(predicted) - float(cfg.approval_max_gap) - FLOAT_TOLERANCE:
             reasons.append(
-                f"{name} actual is below predicted by more than "
+                f"holdout actual is below predicted by more than "
                 f"{float(cfg.approval_max_gap):.3f}"
             )
     approved = not reasons
     return {
         "approved_for_picks": approved,
         "status": "approved" if approved else "not_approved",
-        "reason": "high-probability bucket accurate on validation and holdout" if approved else "; ".join(reasons),
+        "reason": "high-probability bucket accurate on holdout" if approved else "; ".join(reasons),
         "rule": {
             "min_n": int(cfg.approval_min_n),
             "max_abs_gap": float(cfg.approval_max_gap),
             "threshold": float(cfg.min_safe_prob),
+            "sample": "holdout_only",
         },
         "validation": dict(validation),
         "holdout": dict(holdout),
@@ -769,9 +787,15 @@ def run_safe_backtest(
         holdout_metrics = forecast_metrics([row for row in holdout_rows if row.market == market])
         calibrated_rows = [row for row in holdout_rows if row.market == market]
         if holdout_high["count"]:
+            interval = holdout_high.get("interval_95")
+            range_text = (
+                f" (95% interval {interval[0] * 100:.0f}%-{interval[1] * 100:.0f}%)"
+                if interval else ""
+            )
             plain = (
                 f"When the app says {holdout_high['predicted'] * 100:.0f}%, it landed "
-                f"{holdout_high['actual'] * 100:.0f}% of the time (n = {holdout_high['count']})."
+                f"{holdout_high['actual'] * 100:.0f}% of the time "
+                f"(n = {holdout_high['count']}{range_text})."
             )
         else:
             plain = f"No held-out forecasts at {cfg.min_safe_prob:.0%}+ for {market} (n = 0)."
@@ -793,7 +817,10 @@ def run_safe_backtest(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": "walk-forward safe-picks backtest (simulated, not placed bets)",
-        "note": "Calibration fitted on validation seasons only; held-out season untouched until test.",
+        "note": (
+            "Calibration fitted on validation seasons only; held-out seasons untouched until test. "
+            "Approval uses the held-out seasons only, with a 95% Wilson interval on hit rate."
+        ),
         "config": {
             "safe_backtest_frequency": cfg.safe_backtest_frequency,
             "holdout_seasons": list(cfg.holdout_seasons),
@@ -903,10 +930,14 @@ def main() -> None:
     print(f"Held-out forecasts: {report['n_forecasts']['holdout']}")
     for market, values in report["markets"].items():
         high = values["high_probability"]["holdout"]
+        interval = high.get("interval_95")
+        range_text = (
+            f" 95% CI {fmt(interval[0])}-{fmt(interval[1])}" if interval else ""
+        )
         print(
             f"{market}: {values['status']} | {values['reason']} | "
             f"held-out 80%+ n={high['count']} predicted="
-            f"{fmt(high['predicted'])} actual={fmt(high['actual'])}"
+            f"{fmt(high['predicted'])} actual={fmt(high['actual'])}{range_text}"
         )
     daily = report["daily_top"]
     print(

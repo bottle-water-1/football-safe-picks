@@ -232,3 +232,48 @@ def test_safe_fit_as_of_never_includes_the_earliest_fixture() -> None:
     future = pd.Timestamp.now(tz="UTC") + pd.Timedelta(days=1)
     future_cutoff = safe_service._fit_as_of([{"kickoff": future.isoformat()}])
     assert future_cutoff < future
+
+
+def test_persist_snapshot_publishes_utc_snapshot_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writes: list[tuple[str, list[dict[str, Any]], dict[str, Any]]] = []
+
+    class FakeClient:
+        def select(self, table: str, columns: str = "*", **kwargs: Any) -> list[dict[str, Any]]:
+            if table == "teams":
+                return [{"id": 1, "name": "Home FC"}, {"id": 2, "name": "Away FC"}]
+            if table == "leagues":
+                return [{"id": 1, "code": "E0"}]
+            return []
+
+        def insert(
+            self, table: str, rows: Any, *, upsert: bool = False,
+            on_conflict: str | None = None, **kwargs: Any
+        ) -> list[dict[str, Any]]:
+            payload = [dict(row) for row in rows]
+            writes.append((table, payload, {"upsert": upsert, "on_conflict": on_conflict}))
+            return [{"id": 99}] if table == "matches" else []
+
+    monkeypatch.setattr(run_daily, "is_available", lambda *a, **k: True)
+    monkeypatch.setattr(run_daily, "db", lambda *a, **k: FakeClient())
+    snapshot = {
+        "generated_at": "2026-11-27T15:43:30.935086+00:00",
+        "source": "the-odds-api",
+        "matches": [
+            # Raw offset is still 2026-11-27, but this fixture is 2026-11-28 UTC.
+            {"id": "m1", "league": "E0", "kickoff": "2026-11-27T23:30:00-02:00",
+             "home_team": "Home FC", "away_team": "Away FC", "status": "scheduled"},
+        ],
+        "odds": [], "predictions": [], "value_bets": [],
+    }
+
+    assert run_daily.persist_snapshot(snapshot, run_daily.CONFIG) is True
+    settings = [rows for table, rows, _ in writes if table == "settings"]
+    assert settings and settings[0] == [
+        {"key": "snapshot_generated_at", "value": "2026-11-27T15:43:30.935086+00:00"},
+        {"key": "snapshot_source", "value": "the-odds-api"},
+        {"key": "snapshot_date", "value": "2026-11-28"},
+    ]
+    assert any(meta["upsert"] and meta["on_conflict"] == "key"
+               for table, _, meta in writes if table == "settings")

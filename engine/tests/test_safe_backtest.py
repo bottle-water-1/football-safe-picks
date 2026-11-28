@@ -123,39 +123,42 @@ def test_bucket_stats_and_high_probability_aggregation() -> None:
     assert high["count"] == 3  # includes the 0.91 holdout row
     assert high["predicted"] == pytest.approx((0.81 + 0.84 + 0.91) / 3)
     assert high["actual"] == pytest.approx(2 / 3)
+    assert high["interval_95"] is not None
+    low, high_bound = high["interval_95"]
+    assert 0.0 <= low <= 2 / 3 <= high_bound <= 1.0
 
 
-def test_approval_gate_never_loosens_for_a_good_story() -> None:
+def test_approval_gate_uses_holdout_only() -> None:
     config = Config(approval_min_n=300, approval_max_gap=0.03, min_safe_prob=0.80)
+
     def stats(n: int, predicted: float | None, actual: float | None) -> dict[str, float | int | None]:
         gap = None if predicted is None or actual is None else actual - predicted
         return {"count": n, "predicted": predicted, "actual": actual, "gap": gap}
 
+    # Validation is reported but no longer used to approve; holdout decides.
     passing = market_approval(
-        stats(300, 0.85, 0.88), stats(300, 0.85, 0.82), config
+        stats(299, 0.85, 0.50), stats(300, 0.85, 0.88), config
     )
     assert passing["approved_for_picks"] is True
-    assert passing["status"] == "approved"
+    assert passing["rule"]["sample"] == "holdout_only"
 
-    for label, validation, holdout, has_calibration in (
-        ("thin validation", stats(299, 0.85, 0.85), stats(300, 0.85, 0.85), True),
-        ("thin holdout", stats(300, 0.85, 0.85), stats(299, 0.85, 0.85), True),
-        ("overconfident validation", stats(300, 0.85, 0.81), stats(300, 0.85, 0.85), True),
-        ("overconfident holdout", stats(300, 0.85, 0.85), stats(300, 0.85, 0.81), True),
-        ("no calibration", stats(300, 0.85, 0.85), stats(300, 0.85, 0.85), False),
-        ("no holdout data", stats(300, 0.85, 0.85), stats(0, None, None), True),
+    for label, holdout, has_calibration in (
+        ("thin holdout", stats(299, 0.85, 0.85), True),
+        ("overconfident holdout", stats(300, 0.85, 0.81), True),
+        ("no calibration", stats(300, 0.85, 0.85), False),
+        ("no holdout data", stats(0, None, None), True),
     ):
-        verdict = market_approval(validation, holdout, config, has_calibration=has_calibration)
+        verdict = market_approval(stats(300, 0.85, 0.85), holdout, config, has_calibration=has_calibration)
         assert verdict["approved_for_picks"] is False, label
         assert verdict["status"] == "not_approved"
         assert verdict["reason"]
 
-    # Exactly 3pp is allowed; anything more is not.
+    # Exactly 3pp on holdout is allowed; anything more is not.
     assert market_approval(
-        stats(300, 0.85, 0.82), stats(300, 0.85, 0.88), config
+        stats(300, 0.85, 0.50), stats(300, 0.85, 0.88), config
     )["approved_for_picks"] is True
     assert market_approval(
-        stats(300, 0.85, 0.819), stats(300, 0.85, 0.85), config
+        stats(300, 0.85, 0.85), stats(300, 0.85, 0.819), config
     )["approved_for_picks"] is False
 
 
@@ -213,20 +216,23 @@ def test_safety_score_penalties_come_from_config() -> None:
     ) == pytest.approx(0.73)
 
 
-def test_prepare_frames_keeps_the_final_season_held_out() -> None:
-    config = Config(holdout_seasons=("2024",), safe_backtest_frequency="YS")
+def test_prepare_frames_keeps_the_held_out_seasons_untouched() -> None:
+    config = Config(holdout_seasons=("2024", "2025"), safe_backtest_frequency="YS")
     history = pd.DataFrame([
         {"match_key": "old", "league_code": "E0", "season": "2023-24",
          "kickoff": "2023-08-01T15:00:00Z", "home_team": "A", "away_team": "B",
          "home_goals": 1, "away_goals": 0},
-        {"match_key": "held", "league_code": "E0", "season": "2024-25",
+        {"match_key": "held-24", "league_code": "E0", "season": "2024-25",
          "kickoff": "2024-08-01T15:00:00Z", "home_team": "A", "away_team": "C",
          "home_goals": 2, "away_goals": 2},
+        {"match_key": "held-25", "league_code": "E0", "season": "2025-26",
+         "kickoff": "2025-08-01T15:00:00Z", "home_team": "B", "away_team": "C",
+         "home_goals": 1, "away_goals": 1},
     ])
     frame, validation, periods, holdout = _prepare_frames(history, config)
-    assert len(frame) == 2
+    assert len(frame) == 3
     assert validation["match_key"].tolist() == ["old"]
-    assert holdout["match_key"].tolist() == ["held"]
+    assert holdout["match_key"].tolist() == ["held-24", "held-25"]
     assert [period.year for period, _ in periods] == [2023]
 
 
